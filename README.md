@@ -1,4 +1,4 @@
-# PKI Studio
+# PKI Studio v1.0
 
 <img src="./images/pki.webp" alt="PKI Studio" width="485" height="335">
 
