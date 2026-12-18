@@ -1,12 +1,35 @@
 # Modül 12: CA Yönetişimi — CP/CPS, Roller, Key Ceremony, Anahtar Saklama
 
+## Giriş
+
+CA'nın **teknik kurulumundan öte yönetimini** anlatır: politikalar, roller, anahtar üretim töreni ve anahtar saklama. Küçük bir ekip için bile "ne yazılı olmalı, kim ne yapar" sorusunu cevaplar.
+
+**Ne zaman bu modüle gelirsin:**
+- Bir CA'yı kurumsal olarak işletmeye başlıyorsan,
+- Denetim veya iç kontrol için CA dokümantasyonu hazırlıyorsan,
+- Root anahtarını üretmeden önce prosedür kuruyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **CP** | Certificate Policy: sertifikaların ne amaçla ve hangi kurallarla basıldığı |
+| **CPS** | Certification Practice Statement: CA'nın bu kuralları pratikte nasıl uyguladığı |
+| **RFC 3647** | CP/CPS belgelerinin standart iskeleti |
+| **Görevler ayrılığı** | Aynı kişinin hem isteyip hem onaylayamaması ilkesi |
+| **Key ceremony** | Root anahtarının tanıklar ve tutanakla üretildiği tören |
+
+**Önkoşul:** Modül 04 ve 06.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
 - CP/CPS ayrımını RFC 3647 çerçevesinde ve örnek bir CP taslağının doldurulmasını,
 - CA rollerinin görevler ayrılığı ilkesiyle tasarımını (AD CS karşılıkları dahil),
 - Key ceremony'nin gündem, tanık ve kanıt üçlüsüyle işleyişini ve tutanak üretimini,
-- Anahtar saklama hiyerarşisini ve saklama ihlalinin denetimle yakalanıp onarılmasını
+- Anahtar saklama hiyerarşisini ve denetimle izlenmesini
 
 öğrenmiş olacaksın.
 
@@ -192,33 +215,6 @@ openssl pkcs12 -in ceremony-root-backup.pfx -noout -info
 
 **6) Tanık: tutanağı kapatır.** `ceremony-tutanak.md` dosyasına gündem maddeleri, rol oynayan kişiler, kanıt fingerprint'i ve "sonraki prova" tarihi yazılır. Kanıtsız ceremony tamamlanmış sayılmaz.
 
-### Örnek 4: Vaka (boz-onar) — Anahtar Saklama İhlali
-
-**1) Bozuk durum — anahtar izinleri gevşetilir:**
-```bash
-chmod 644 ceremony-root.key
-```
-
-**2) Denetim rutini (Tanık rolü):**
-```bash
-stat -c "%a %n" ceremony-root.key
-head -n 1 ceremony-root.key
-```
-
-> **Tahmin et:** Denetim hangi iki bulguyu raporlar? İkinci komut neyi kanıtlar?
-
-**Beklenen (Örnek 4, bozuk durum sonrası):** `644 ceremony-root.key` — ihlal: CA anahtarı yalnızca sahibi tarafından okunabilir olmalıdır (`400`). `head` çıktısı `-----BEGIN ENCRYPTED PRIVATE KEY-----` ise parola koruması yerindedir; `-----BEGIN PRIVATE KEY-----` görülseydi bu **ikinci ve daha ağır ihlal** olurdu (düz metin CA anahtarı).
-
-**3) Onar — izinler düzeltilir ve yeniden denetlenir:**
-```bash
-chmod 400 ceremony-root.key
-stat -c "%a %n" ceremony-root.key
-```
-
-**Beklenen (Örnek 4, onarım):** `400 ceremony-root.key`. Bulgu ve onarım tutanağa işlenir; denetim izi olmadan kapatma yapılmaz.
-
-**4) Senaryo:** Demo root anahtarının dışarı sızdığı bildirildi. İzlenecek sıra Kavram §4'tedir: iptal + acil CRL yayını + yeni güven çapası dağıtımı + olay kaydı; tam prosedür Modül 19'dadır.
-
 ---
 
 ## Beklenen çıktı (toplu özet)
@@ -226,7 +222,6 @@ stat -c "%a %n" ceremony-root.key
 1. **Örnek 1:** Root CA `CA:TRUE` + `Digital Signature, Certificate Sign, CRL Sign`, 3650 gün; karar tablosu dolu.
 2. **Örnek 2:** `cp-taslagi.md` — RFC 3647'nin 9 bölümü, örnek kararlarla doldurulmuş.
 3. **Örnek 3:** `ceremony-kanit.txt` (sürüm + UTC tarih + SHA-256 fingerprint), `ceremony-root-backup.pfx` (şifreli), `ceremony-tutanak.md`.
-4. **Örnek 4:** `644` bulgusu → `400` onarımı; `ENCRYPTED PRIVATE KEY` başlık doğrulaması.
 
 ---
 

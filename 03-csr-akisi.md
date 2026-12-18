@@ -1,5 +1,29 @@
 # Modül 03: CSR Akışı ve Sertifika Talebi
 
+## Giriş
+
+CA'dan sertifika istemek için önce bir **CSR** (sertifika talebi) üretilir. Bu modül, doğru CSR'ın nasıl hazırlandığını, SAN'ların nasıl yazıldığını ve göndermeden önce nasıl kontrol edileceğini anlatır.
+
+**Ne zaman bu modüle gelirsin:**
+- Bir sunucu için sertifika talep edeceksen (özel CA veya public CA),
+- Birden çok ad (DNS) ve IP içeren tek sertifika istiyorsan,
+- CSR'ı gönderdin ama gelen sertifika yanlış çıktıysa.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **CSR / PKCS#10** | Public key ve kimlik bilgisini taşıyan, CA'ya gönderilen talep dosyası. İçinde private key bulunmaz |
+| **Subject (DN)** | Talepteki kimlik alanları: CN, O, OU, C |
+| **SAN** | Talep edilen ad ve IP listesi |
+| **`.cnf` dosyası** | CSR alanlarını ve uzantılarını tekrar kullanılabilir biçimde tutan OpenSSL yapılandırması |
+| **`req_extensions`** | `.cnf` içinde SAN gibi uzantıların CSR'a taşınmasını sağlayan satır |
+| **Key–CSR eşleşmesi** | CSR'ın doğru private key'e ait olduğunu hash karşılaştırmasıyla kanıtlama |
+
+**Önkoşul:** Modül 01 ve 02.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -126,29 +150,6 @@ openssl req -noout -modulus -in app01.csr | openssl dgst -sha256
 
 ---
 
-## Vaka (boz-onar): `req_extensions` Unutulur, CSR SAN'sız Çıkar
-
-Bu vakada config'deki SAN listesinin CSR'a taşınmaması okunur; belirti → teşhis → onar zinciri Modül 09 B sınıfı (ad eşleşmesi) arızasının talep tarafıdır.
-
-**1) Bozuk durum — `[req]` altındaki `req_extensions = req_ext` satırı silinir:**
-`app01.cnf` içinde `[req_ext]` ve `[alt_names]` bölümleri durur, ancak `[req]` altında `req_extensions = req_ext` satırı kaldırılmış kabul edilir. Örnek 2'deki CSR komutu aynı anahtarla yeniden çalıştırılır (`app01-san-siz.csr`).
-
-**2) Belirti — CSR'da SAN yok:**
-```bash
-openssl req -in app01-san-siz.csr -noout -text | grep -E "DNS:|IP Address:"
-```
-> **Tahmin et:** `[alt_names]` doluyken CSR'da neden hiçbir DNS/IP satırı görünmüyor?
-
-**Beklenen:** `grep` hiçbir satır döndürmez — CSR'da SAN uzantısı yoktur. Oysa config'de liste tanımlıdır.
-
-**3) Teşhis — `req_extensions` bağı kopuk:**
-`openssl req -in app01-san-siz.csr -noout -text` çıktısında `Requested Extensions:` bölümü hiç görünmez. OpenSSL, `[req]` altında `req_extensions` belirtilmedikçe `[req_ext]`/`[alt_names]` bölümlerini CSR'a dahil etmez (Örnek 1'deki dikkat notu).
-
-**4) Onar — satır geri eklenir, aynı anahtarla yeni CSR üretilir:**
-`[req]` altına `req_extensions = req_ext` geri konur → `openssl req -new -key app01.key -out app01.csr -config app01.cnf` → `grep -E "DNS:|IP Address:"` bu kez `DNS:app01.lab.local, DNS:app01, DNS:portal.lab.local, IP Address:192.0.2.10` listesini gösterir. Anahtar değişmediği için mevcut `app01.key` ile eşleşme korunur (Örnek 4). Geri alma, config'in yedeğinden tek satır dönüşüdür.
-
----
-
 ## Beklenen çıktı (toplu özet)
 
 1. **`openssl req -in app01.csr -noout -text -verify` (`Örnek 3`)**:
@@ -160,7 +161,6 @@ openssl req -in app01-san-siz.csr -noout -text | grep -E "DNS:|IP Address:"
    - `Requested Extensions:` altında `X509v3 Subject Alternative Name:` bölümünde `DNS:app01.lab.local, DNS:app01, DNS:portal.lab.local, IP Address:192.0.2.10` listelenir.
 2. **Anahtar eşleştirme (`Örnek 4`)**:
    - Hem `-pubkey` hem `-modulus` çiftlerinde `app01.key` ve `app01.csr` için üretilen SHA-256 hash değerleri **birebir aynıdır**.
-3. **Vaka (`req_extensions`)**: SAN'sız CSR (grep boş, `Requested Extensions` yok) → config'e `req_extensions = req_ext` → aynı anahtarla yeni CSR'da SAN listesi geri gelir.
 
 ---
 

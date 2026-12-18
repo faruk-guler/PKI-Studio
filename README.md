@@ -1,6 +1,5 @@
-
 # PKI Studio
 
-<img src="./images/pki.webp" alt="PKI Studio" width="385" height="335">
+<img src="./images/pki.webp" alt="PKI Studio" width="485" height="335">
 
-Türkçe, okuma modunda bir PKI (Public Key Infrastructure) öğrenme seti. Sistem ve ağ uzmanları için yazıldı: anahtar çifti üretiminden kriz yönetimine kadar sertifika yaşam döngüsünü kavramlar .vb ele almaya çalışır.
+Sistem ve ağ yöneticileri için hazırlanmış Türkçe bir PKI (Public Key Infrastructure) setidir; özel ve public sertifikalardan CA kurulumuna, servis ve ürün sertifikalarından izleme ve kriz yönetimine kadar bir IT yöneticisine sertifika işlemlerinde yardımcı olur.

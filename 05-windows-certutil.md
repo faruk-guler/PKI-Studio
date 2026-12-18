@@ -1,5 +1,40 @@
 # Modül 05: `certutil` ile Windows Tarafı
 
+## Giriş
+
+**`certutil`**, Windows'a yerleşik gelen komut satırı sertifika aracıdır; ayrıca kurulum gerekmez. Linux'ta OpenSSL'in yaptığı işlerin çoğunu Windows'ta yapar: bir sertifikayı veya CRL'i okur, zinciri doğrular, PFX içe/dışa aktarır, CA'yı sorgular. **`certreq`** onun yardımcısıdır ve sertifika **talebi** (CSR) üretip imzalı sertifikayı kabul eder. İkisi birlikte, GUI (MMC) yerine betiklenebilir, tekrarlanabilir iş yapmanı sağlar.
+
+**Ne zaman bu modüle gelirsin:**
+- Bir Windows sunucusunda "sertifika neden güvenilmiyor / zincir neden kırık" sorusunu cevaplamak için,
+- Sunucu sertifikası için CSR üretip gelen sertifikayı kurmak için,
+- PFX alıp vermek, bozuk anahtar bağını onarmak veya eski CRL'i temizlemek için.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Sertifika deposu (Certificate Store)** | Windows'un sertifikaları dosya olarak değil, kendi veritabanında tuttuğu yer. `LocalMachine` makinenin, `CurrentUser` oturumdaki kullanıcının deposudur |
+| **`My` / `Root` / `CA`** | Depo içindeki bölmeler: kendi sertifikaların / güvenilen kökler / ara CA'lar |
+| **AIA** (Authority Information Access) | Sertifikanın içinde yazan, "beni imzalayan CA'nın sertifikası şu adreste" bilgisi |
+| **CDP** (CRL Distribution Point) | Sertifikanın içinde yazan, "iptal listesi (CRL) şu adreste" bilgisi |
+| **`-urlfetch`** | Sertifikadaki AIA ve CDP adreslerine **gerçekten gidip** erişilebiliyor mu diye bakar. Zincir doğrulamada "revocation server offline" hatasının sebebini bulmak için kullanılır |
+| **`-urlcache`** | Windows, indirdiği ara sertifikaları ve CRL'leri bir önbellekte saklar (`CryptnetUrlCache`). Bu parametre önbelleği gösterir veya siler; CRL'i yenilemene rağmen eski sonucu görüyorsan buradan temizlenir |
+| **`-repairstore`** | Depodaki sertifikayla bilgisayardaki private key'in bağı koptuysa (`HasPrivateKey: False`) bağı yeniden kurar |
+| **`.inf` dosyası** | `certreq`'in CSR üretirken okuduğu şablon: konu, SAN, anahtar uzunluğu, depo ve anahtar sağlayıcısı burada yazılır |
+
+**OpenSSL ile karşılığı (hatırlatma):**
+
+| Yapmak istediğin | OpenSSL (Modül 01–04) | Windows |
+| :--- | :--- | :--- |
+| **Sertifikayı oku** | `openssl x509 -text` | `certutil -dump` |
+| **Zinciri doğrula** | `openssl verify` | `certutil -verify -urlfetch` |
+| **CSR üret** | `openssl req -new` | `certreq -new` + `.inf` |
+| **PFX oluştur/aç** | `openssl pkcs12` | `certutil -exportPFX` / `-importPFX` |
+
+**Önkoşul:** Modül 01–04'teki anahtar, sertifika, zincir ve CSR kavramları. Örnekler Yönetici (Elevated) PowerShell veya CMD penceresi ister.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -76,6 +111,8 @@ Windows istemciler ve sunucular indirdikleri CRL dosyalarını yerel önbellekte
 certutil -urlcache * delete
 ```
 
+> **Not:** Bu komut yalnızca komutu çalıştıran hesabın önbelleğini temizler; servisler (SYSTEM, NETWORK SERVICE) kendi önbelleğini tutar. Zincir motoru önbelleğini de tazelemek için `certutil -setreg chain\ChainCacheResyncFiletime @now` kullanılır.
+
 Modül 02 veya 04 örneklerindeki bir `.pfx` dosyası (parola komut satırına yazılmaz, etkileşimli sorulur) `LocalMachine\My` deposuna aktarılır:
 ```cmd
 certutil -importpfx My C:\lab\pki\05-windows\test.pfx
@@ -127,6 +164,8 @@ _continue_ = "ipaddress=192.0.2.20&"
 
 *(Modern CNG/KSP gereksinimi olan senaryolarda `ProviderName = "Microsoft Software Key Storage Provider"` kullanılır ve `ProviderType` / `KeySpec` kaldırılır; IIS ve LDAPS uyumluluğu için yukarıdaki SChannel CSP en sorunsuz başlangıçtır.)*
 
+> **Üretim notu:** `Exportable = TRUE` lab kolaylığıdır; üretimde `FALSE` yapılır (private key dışarı çıkarılamaz). Bu INF'de EKU yoktur: AD CS şablonlu talepte EKU'yu şablondan alır, OpenSSL CA `server_cert` profiliyle zorlar. EKU'yu talepte de belirtmek için `[EnhancedKeyUsageExtension]` bölümüne `OID=1.3.6.1.5.5.7.3.1` (serverAuth) eklenir.
+
 CSR'ı üret ve `certutil -dump` ile içindeki `2.5.29.17` (SAN) alanını kontrol et:
 ```cmd
 certreq -new C:\lab\pki\05-windows\winweb01.inf C:\lab\pki\05-windows\winweb01.csr
@@ -148,38 +187,11 @@ certutil -delstore CA "PKI Lab Intermediate CA 01"
 
 ---
 
-## Vaka (boz-onar): `certreq -accept` Yerine MMC Import — `HasPrivateKey=False`
-
-Bu vakada imzalı sertifikanın private key bağı kurulmadan depoya alınması okunur; belirti → teşhis → onar zinciri Modül 09 E sınıfı (anahtar eşleşmesi/bağı) arızasının Windows deposu tarafıdır.
-
-**1) Bozuk durum — CSR `certreq -new` ile üretildi, ama gelen `.cer` MMC'den import edildi:**
-Örnek 5'te `winweb01.csr` üretildi ve imzalatıldı; ancak `certreq -accept` yerine sertifika MMC (certlm.msc) üzerinden `My` deposuna import edilmiş kabul edilir.
-
-**2) Belirti — sertifika var ama private key bağı yok:**
-```powershell
-Get-ChildItem Cert:\LocalMachine\My | Select-Object Subject, Thumbprint, HasPrivateKey
-```
-> **Tahmin et:** `winweb01.lab.local` satırında `HasPrivateKey` ne görünür? Servis bu sertifikayı neden kullanamaz?
-
-**Beklenen:** `HasPrivateKey : False` — sertifika depoda ama bekleyen private key ile eşleşmemiş; IIS/RDP gibi servisler anahtarı bulamaz.
-
-**3) Teşhis — anahtar makinede mevcut mu?**
-CSR `certreq -new` ile üretildiyse private key makinede bekleyen bir istek olarak durur. `certutil -store My` çıktısında sertifika görünür ama `Key Container`/`HasPrivateKey` bağı eksiktir. Sorun anahtarın yokluğu değil, sertifika-anahtar bağının kurulmamış olmasıdır.
-
-**4) Onar — bağı onar veya doğru kabul komutunu kullan:**
-```cmd
-certutil -repairstore My <SERIAL_VEYA_THUMBPRINT>
-```
-**Beklenen:** `HasPrivateKey : True` olur. Doğru akış en başta `certreq -accept winweb01.crt` idi (Örnek 5); bu komut sertifikayı bekleyen anahtarla eşleştirip depoya kurar. Geri alma: yanlış import edilen sertifika `certutil -delstore My <thumbprint>` ile kaldırılıp `certreq -accept` yeniden çalıştırılabilir.
-
----
-
 ## Beklenen çıktı (toplu özet)
 
 1. **`certutil -store My` / PowerShell `Get-ChildItem`**: İçe aktarılan test sertifikasında `HasPrivateKey : True` ve `Key Container` bilgisi görünür.
 2. **`certutil -verify -urlfetch`**: Zincirin sonuna kadar `Leaf certificate`, `Intermediate CA` ve `Root CA` adımları listelenir. İptal kontrolü yapılabiliyorsa `CertContext` doğrulaması hatasız (`ERROR_SUCCESS` / `Verified`) tamamlanır; CRL URL'si yoksa `CRYPT_E_NO_REVOCATION_CHECK` uyarısı görülebilir.
 3. **`certutil -dump winweb01.csr`**: `Subject: CN=winweb01.lab.local, O=PKI Lab, C=TR` ve `Subject Alternative Name` (`2.5.29.17`) altında `DNS Name=winweb01.lab.local`, `DNS Name=winweb01`, `IP Address=192.0.2.20` satırları görünür.
-4. **Vaka (`HasPrivateKey`)**: MMC import sonrası `HasPrivateKey : False` → `certutil -repairstore My <...>` (veya `certreq -accept`) → `HasPrivateKey : True`.
 
 ---
 

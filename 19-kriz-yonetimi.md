@@ -1,5 +1,27 @@
 # Modül 19: Kriz Yönetimi — Anahtar İhlali, Acil İptal, Kök Rotasyonu, Olay Müdahalesi
 
+## Giriş
+
+Bir **anahtar sızması veya CA ihlali** yaşandığında ne yapılacağını anlatır: iptal, yeni sertifika, kök rotasyonu ve olay tutanağı. Kriz anında okunacak bir runbook'tur.
+
+**Ne zaman bu modüle gelirsin:**
+- Bir private key sızdıysa veya sızdığından şüpheleniyorsan,
+- Kriz öncesinde prosedür ve prova hazırlıyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Blast radius** | İhlalin etkilediği sertifika ve sistem kapsamı |
+| **Acil iptal** | Sertifikayı hemen iptal edip CRL'i yeniden üretme ve yayımlama |
+| **Reissue** | Eski anahtar yerine **yeni anahtarla** yeniden sertifika basma |
+| **Kök rotasyonu / overlap** | Yeni kökü dağıtırken eskisinin bir süre daha güvenilmesi |
+| **Runbook** | Olay anında adım adım izlenen yazılı prosedür |
+
+**Önkoşul:** Modül 04, 12 ve 15.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -36,9 +58,9 @@ tespit → kanıt dondur (log, anahtar hash'i) → revoke (doğru reason)
        → yeni anahtar + reissue → deploy → post-mortem
 ```
 
-- **Revoke ≠ koruma.** CRL üretilip dağıtım noktasına konmadan istemci iptali göremez (Örnek 5 vakası). OCSP responder da güncel veritabanından beslenir.
+- **Revoke ≠ koruma.** CRL üretilip dağıtım noktasına konmadan istemci iptali göremez (`-gencrl` + dağıtım noktasına kopya + yeniden doğrulama dörtlemesi bölünmez). OCSP responder da güncel veritabanından beslenir.
 - Acil durumda CRL ömrü kısaltılır (`-crldays 1`); normal döngüde `default_crl_days` (Modül 04: 30) geçerlidir.
-- Windows karşılığı: `certutil -Revoke <seri> <reason>` + `certutil -CRL` + CertEnroll/certdata kopyası (Modül 06/13); AD CS'te delta CRL yayın aralığı politika ile kısaltılır.
+- Windows karşılığı: `certutil -Revoke <seri> <reason>` + `certutil -CRL` + CertEnroll/certdata kopyası (Modül 06/13); AD CS'te delta CRL yayın aralığı politika ile kısaltılır. İhlal edilen bir CA/kök Windows istemcilerinde GPO ile **Güvenilmeyen Sertifikalar (Untrusted Certificates / Disallowed)** deposuna dağıtılarak engellenir (Computer Configuration → Windows Settings → Security Settings → Public Key Policies); istemcide CRL önbelleği `certutil -urlcache * delete` ile temizlenir.
 
 ### 3. Kök Rotasyonu: Overlap Zorunluluğu
 
@@ -58,7 +80,7 @@ Sıra: **yeni kökü üret (ceremony) → yeni kökü tüm istemcilere dağıt �
 
 Örnekler `/lab/pki/19-kriz/` dizini varsayımıyla yazılmıştır; komutlar referans niteliğindedir. Modül 04 CA'sı (`/lab/pki/04-ca/`) girdi kabul edilir; root anahtarı şifreli olduğu için komutlar passphrase sorar. Gerçek çalıştırmada iptal örnekleri Modül 04 dosyalarını **değiştirir**: `app01.crt` iptal edilir ve Örnek 3'te Modül 04 Örnek 8 kalıbıyla yeniden üretilir. Drill'ler üretim CA'sında yapılmaz; root rotasyonu provası ayrı demo kökle yapılır (Modül 12 ceremony kalıbı). Sistem güven deposuna dokunulmaz; rotasyon provası dosya tabanlı bundle ile anlatılır. İptal/reissue komutlarının göreli yolları `/lab/pki/04-ca/`, Örnek 6'nın göreli yolları `19-kriz/yeni-root/` dizini esaslıdır.
 
-### Örnek 1: Vaka — Leaf Anahtarı İhlali
+### Örnek 1: Senaryo — Leaf Anahtarı İhlali
 
 ```bash
 mkdir -p compromised tutanak
@@ -137,35 +159,7 @@ openssl verify -crl_check_all -CAfile root-ca/certs/root-ca.crt \
 
 Geri alma: yedekten `04-ca` dizini geri konur (`cp -r` ile) veya Modül 04 Örnek 5–8 akışı yeniden uygulanır; CRL'ler normal `-gencrl` ile tazelenir.
 
-### Örnek 5: Vaka (boz-onar) — İptal Var, Yayın Yok
-
-**1) Bozuk durum — leaf iptal edilir ama CRL üretilmez:**
-```bash
-openssl ca -config inter-ca/openssl-inter.cnf -revoke inter-ca/certs/app01.crt -crl_reason superseded
-```
-(CRL dosyası hâlâ Örnek 2/3'teki eski haliyle durur.)
-
-**2) Belirti:**
-```bash
-openssl verify -crl_check -CAfile root-ca/certs/root-ca.crt \
-  -untrusted inter-ca/certs/inter-ca.crt -CRLfile inter-ca/crl/inter-ca.crl \
-  inter-ca/certs/app01.crt
-```
-
-> **Tahmin et:** Sonuç `OK` mi, `error 23` mi?
-
-**Beklenen (Örnek 5):** `OK` — sertifika veritabanında iptal edildiği halde **eski CRL** istemciye hâlâ geçerli gösterir. "Revoke ettim, korundum" yanılgısının kanıtı.
-
-**3) Teşhis:** CRL'nin `lastUpdate`'i iptal zamanından eski mi?
-```bash
-openssl crl -in inter-ca/crl/inter-ca.crl -noout -lastupdate
-grep app01 inter-ca/index.txt
-```
-`index.txt`'de `R` satırı var ama CRL bayat → yayın eksik.
-
-**4) Onarım:** `-gencrl` + CDP'ye kopya + yeniden verify yapılır → `error 23`. Geri alma gerekmez; onarımın kendisi doğru durumdur. Ders: **revoke → gencrl → yayın → doğrula** dörtlemesi bölünemez.
-
-### Örnek 6: Kök Rotasyonu Overlap Drill'i (demo kök, offline)
+### Örnek 5: Kök Rotasyonu Overlap Drill'i (demo kök, offline)
 
 ```bash
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -aes-256-cbc -out new-root.key
@@ -180,7 +174,7 @@ openssl verify -CAfile ../trusted-bundle.pem \
   /lab/pki/04-ca/inter-ca/certs/app01.crt
 ```
 
-**Beklenen (Örnek 6):** Bundle ile eski zincir hâlâ `OK` — overlap döneminde iki kök birlikte güveniliyor. Runbook'a yazılacak sıra: yeni kök dağıtımı → yeni zincir issuance → istemci doğrulama → **en son** eski kök kaldırma. Demo kök anahtarı örnek ortamı dışında kullanılmaz; gerçek rotasyon Modül 12 ceremony disipliniyle yapılır.
+**Beklenen (Örnek 5):** Bundle ile eski zincir hâlâ `OK` — overlap döneminde iki kök birlikte güveniliyor. Runbook'a yazılacak sıra: yeni kök dağıtımı → yeni zincir issuance → istemci doğrulama → **en son** eski kök kaldırma. Demo kök anahtarı örnek ortamı dışında kullanılmaz; gerçek rotasyon Modül 12 ceremony disipliniyle yapılır.
 
 ---
 
@@ -190,8 +184,7 @@ openssl verify -CAfile ../trusted-bundle.pem \
 2. **Örnek 2:** `Key Compromise` reason'lı CRL, `nextUpdate` +1 gün, `error 23`.
 3. **Örnek 3:** yeni seri `OK`, eski anahtar özetiyle farklı public key.
 4. **Örnek 4:** `error 23 at 1 depth` — intermediate iptalinin blast radius'u.
-5. **Örnek 5:** bayat CRL ile `OK` yanılgısı → taze CRL ile `error 23`.
-6. **Örnek 6:** overlap bundle ile eski zincir `OK`.
+5. **Örnek 5:** overlap bundle ile eski zincir `OK`.
 
 ---
 

@@ -1,5 +1,29 @@
 # Modül 10: Public PKI Ekosistemi
 
+## Giriş
+
+Tarayıcıların ve işletim sistemlerinin güvendiği **public sertifika dünyasının** nasıl işlediğini anlatır: kim güvenilir, kim sertifika basabilir, süreler neden kısalıyor ve özel CA ile farkı nedir.
+
+**Ne zaman bu modüle gelirsin:**
+- İnternete açık bir hizmet için sertifika alacaksan,
+- Public ve özel CA arasında karar veriyorsan,
+- Sertifika süresi neden kısaldı (200, 100, 47 gün) öğrenmek istiyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Root program** | Microsoft, Apple, Mozilla, Google'ın hangi CA köklerine güvendiğini belirleyen listeleri |
+| **CA/Browser Forum, BR** | Public CA'ların uyması gereken kurallar topluluğu ve Baseline Requirements |
+| **DV / OV / EV** | Doğrulama düzeyleri: yalnız alan adı / kurum / genişletilmiş kurum doğrulaması |
+| **CT / SCT** | Certificate Transparency: basılan her sertifikanın herkese açık kaydı; SCT bunun sertifikadaki kanıtı |
+| **CAA** | DNS'te hangi CA'nın o alan adı için sertifika basabileceğini belirten kayıt |
+| **SC-081v3** | Public sertifika sürelerini kademeli kısaltan CA/B Forum kararı |
+
+**Önkoşul:** Modül 01 ve 03.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -60,7 +84,7 @@ example.com.  IN  CAA  0 iodef "mailto:security@example.com"
 - `iodef`: Kural ihlali girişimlerinin bildirileceği adres.
 - CAA kaydı yoksa CA'lar genel olarak issuance yapabilir; kayıt varsa **yalnızca listedeki CA'lar** basabilir. Yanlış/eksik CAA, "doğru parolayı girdim ama sertifika çıkmıyor" sınıfı issuance hatalarının sessiz nedenidir.
 
-> **Windows DNS kısıtı (doğrulandı):** Windows Server DNS (2016+ dahil), GUI ve `Add-DnsServerResourceRecord` ile **yerleşik CAA desteği sunmaz**. CAA eklemek için RFC 3597 "unknown record type" (tip 257) yöntemi gerekir (`DOĞRULANMALI` — sözdizimi sürüme göre teyit edilmelidir). Pratikte CAA çoğunlukla public DNS sağlayıcısının panelinden yönetilir; iç DNS'te CAA gerekmez çünkü iç adlara public sertifika basılamaz.
+> **Windows DNS kısıtı (doğrulanmalı):** Windows Server DNS (2016+ dahil), GUI ve `Add-DnsServerResourceRecord` ile **yerleşik CAA desteği sunmaz**. CAA eklemek için RFC 3597 "unknown record type" (tip 257) yöntemi gerekir (`DOĞRULANMALI` — sözdizimi sürüme göre teyit edilmelidir). Pratikte CAA çoğunlukla public DNS sağlayıcısının panelinden yönetilir; iç DNS'te CAA gerekmez çünkü iç adlara public sertifika basılamaz.
 
 ### 5. Süreler Kısalıyor: SC-081v3 Takvimi
 
@@ -162,25 +186,6 @@ openssl x509 -in ../04-ca/inter-ca/certs/app01.crt -noout -ext subjectAltName
 ```
 
 **Beklenen (Örnek 4):** `DNS:app01.lab.local` (ve Modül 03'teki ek adlar). Bu sertifika **özel CA** ürünüdür ve doğrudur; aynı SAN listesi bir public CA'ya gönderilseydi BR iç ad yasağı nedeniyle reddedilirdi. Sertifika, karar ağacının (Kavram §6) "özel CA" dalındadır.
-
-### Örnek 5: Vaka (boz-onar) — CAA Yanlış CA'yı Gösteriyor
-
-Bu vaka bir karar çalışmasıdır; temsilî senaryo üzerinden okunur:
-
-**1) Bozuk durum (senaryo):** `portal.example.com` için CA-Y'den sertifika istenir; ancak zone'da yalnızca `0 issue "ca-x.example"` CAA kaydı vardır. CA-Y issuance'ı reddeder.
-
-**2) Belirti:** CA-Y panelinde "CAA check failed" / issuance hatası. Sertifika süresi, SAN veya CSR ile ilgili hiçbir şey yanlış değildir.
-
-**3) Teşhis:** İlk komut her zaman CAA sorgusudur:
-```bash
-dig +short CAA portal.example.com
-dig +short CAA example.com
-```
-*(Alt domainde kayıt yoksa CA, üst domainin CAA'sına bakar — RFC 8659 §3: arama, DNS kökü "." hariç, ad ağacında yukarı tırmanır ve ilk bulunan CAA RRset'i kullanılır; doğrulandı.)*
-
-**4) Onar:** İki seçenek: (a) zone'a `0 issue "ca-y.example"` satırını ekle ve DNS yayılmasını bekle, (b) zaten yetkili olan CA-X'ten al. Değişiklik öncesi mevcut CAA kaydını yedekle (geri alma: eski kaydı geri yaz).
-
-**5) Kanıt:** `dig` çıktısında yeni CA görünüyor ve issuance başarılı.
 
 ---
 

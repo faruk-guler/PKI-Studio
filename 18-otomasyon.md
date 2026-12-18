@@ -1,5 +1,28 @@
 # Modül 18: Otomasyon — certbot, ACME İstemcileri, Renewal Hook'ları, step-ca Operasyonu
 
+## Giriş
+
+Sertifika yenilemeyi **elle yapmaktan çıkarıp otomatiğe** almayı anlatır: certbot, step-ca operasyonu ve Windows'ta win-acme.
+
+**Ne zaman bu modüle gelirsin:**
+- Sertifika süreleri kısaldıkça elle yenileme sürdürülemez olduğu için,
+- Let's Encrypt veya kendi ACME sunucundan sertifika alacaksan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **certbot** | Linux'ta ACME ile sertifika alan ve yenileyen istemci |
+| **Webroot modu** | Alan doğrulamasını web sunucusunun bir dizinine dosya koyarak yapma |
+| **Deploy hook** | Yenilenen sertifika alındıktan sonra servisi yeniden yükleyen betik |
+| **Renewal conf** | certbot'un her sertifika için yenileme ayarını tuttuğu dosya |
+| **Provisioner (step-ca)** | step-ca'ya hangi yöntemle talep gelebileceğini tanımlayan ayar |
+| **win-acme** | Windows/IIS'te ACME istemcisi |
+
+**Önkoşul:** Modül 17 ve 21.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -7,8 +30,7 @@ Bu modülün sonunda:
 - Renewal envanterinin (`certbot certificates`, renewal conf, systemd timer) okunmasını,
 - Deploy hook ile yenilenen sertifikanın servise taşınmasını ve doğrulanmasını,
 - step-ca'nın health/yedek/provisioner operasyonunu,
-- win-acme ile Windows/IIS tarafında unattended issuance ve scheduled task yenilemesini,
-- CA erişilemezken yenileme arızasının teşhis ve onarımını
+- win-acme ile Windows/IIS tarafında unattended issuance ve scheduled task yenilemesini
 
 öğrenmiş olacaksın.
 
@@ -36,7 +58,7 @@ envanter + süre uyarısı  →  ACME renew (süre bitmeden ~30 gün kala)
 | `--standalone` | http-01 | 80 portu boş (kendi sunucusunu açar) |
 | `--webroot -w <dizin>` | http-01 | Çalışan web sunucusu + yazılabilir kök |
 | `--nginx` / `--apache` | http-01 | Plugin, config'i geçici değiştirir |
-| `--manual --preferred-challenges dns` | dns-01 | TXT kaydı (wildcard tek yol) |
+| `--manual --preferred-challenges dns` | dns-01 | TXT kaydı (wildcard tek yol); `--manual` yenilemede kendiliğinden çalışmaz, otomasyon için DNS sağlayıcı eklentisi (`certbot-dns-*`), `--manual-auth-hook` veya acme.sh/Posh-ACME gerekir |
 
 - Hook dizinleri: `/etc/letsencrypt/renewal-hooks/{pre,deploy,post}/`. **Deploy hook yalnız başarılı yenilemede** çalışır ve `$RENEWED_LINEAGE` (yeni sertifika dizini) ortam değişkenini alır; pre/post her denemede çalışır.
 - Hook script'leri **root yetkisiyle** çalışır; içine konan komutlar production etkisi taşır — önce `nginx -t` gibi doğrulama, sonra reload yapılır.
@@ -60,6 +82,7 @@ wacs.exe --source iis --siteid 1 --installation iis --accepttos --emailaddress a
 ```
   `--source iis` site binding'lerinden host listesini çıkarır; `--installation iis` yeni sertifikayı binding olarak bağlar (`--installationsiteid` verilmezse kaynak site, `--sslport` varsayılanı 443). Varsayılan store `certificatestore`'dur; modern Windows'ta **WebHosting** deposuna yazar. Alternatif store'lar: `pemfiles`, `pfxfile`, `centralssl`, `keyvault`.
 - Manuel yenileme testi: `wacs.exe --renew --force --verbose`. İzleme: Windows Event Viewer + `%programdata%\win-acme\$baseuri$\Log` dizini; yenileme kayıtları .json olarak tutulur (envanterin Windows tarafı).
+- **Bakım notu (doğrulanmalı):** Kurulumdan önce win-acme'nin ana projesinin güncel bakım durumunu ve devam eden forkunu (simple-acme) kontrol et; alternatifler Posh-ACME ve Certify The Web'dir. 55 günlük varsayılan eşik 47 günlük sertifika döneminde de yeniden ayarlanmalıdır (Modül 10).
 - **Risk ve geri alma:** `--installation iis` production binding'ini değiştirir; önce test sitesinde denenir. Geri alma: IIS Manager'dan binding eski sertifikaya döndürülür (Modül 07 binding pratiği); yenileme kaydı `wacs.exe --cancel` ile iptal edilir. Public CA'da rate limit ve staging kuralları bu istemci için de geçerlidir (Modül 10).
 
 ---
@@ -125,30 +148,6 @@ cp -r "$(step path)/config" "$(step path)/certs" "$(step path)/db" /lab/pki/18-o
 
 **Beklenen (Örnek 4):** provisioner listesinde `acme` (tip ACME) görünür; `/health` → `{"status":"ok"}`; yedek dizininde `ca.json`, `root_ca.crt`, `db` kopyaları. Kök anahtarı yedeği şifreli saklanır (Modül 12).
 
-### Örnek 5: Vaka (boz-onar) — CA Erişilemezken Yenileme
-
-**1) Bozuk durum — step-ca durdurulur:**
-```bash
-pkill -f "step-ca" || sudo systemctl stop step-ca 2>/dev/null
-```
-
-**2) Belirti:**
-```bash
-sudo certbot renew --force-renewal
-```
-
-> **Tahmin et:** Hata mesajı hangi katmanı işaret eder — sertifika mı, ağ mı, CA mı?
-
-**Beklenen (Örnek 5):** `Connection refused` / `problem connecting to ACME server` benzeri hata; sertifika süresi dolmamıştır ama **yenileme yapılamaz**. Bu, Modül 09 D sınıfındaki "CDP erişilemez" mantığının issuance tarafıdır.
-
-**3) Teşhis:**
-```bash
-curl --cacert "$(step path)/certs/root_ca.crt" https://127.0.0.1:9000/acme/acme/directory
-```
-Bağlantı hatası → CA süreci ayakta değil.
-
-**4) Onarım ve geri alma:** step-ca yeniden başlatılır (Modül 17 Örnek 4 komutu) → `curl directory` JSON döner → `sudo certbot renew --force-renewal` başarılı. Geri alma, CA'yı tekrar durdurmak değildir; hook ve timer yerinde kalır, döngü kendiliğinden sürer.
-
 ---
 
 ## Beklenen çıktı (toplu özet)
@@ -157,7 +156,6 @@ Bağlantı hatası → CA süreci ayakta değil.
 2. **Örnek 2:** renewal conf'ta server/webroot satırları + aktif timer/cron.
 3. **Örnek 3:** force-renewal + hook sonrası `curl` issuer değişimi ve `verify ok`.
 4. **Örnek 4:** provisioner listesi, `{"status":"ok"}`, yedek dosyaları.
-5. **Örnek 5:** CA durukken connection refused → CA açıkken başarılı yenileme.
 
 ---
 

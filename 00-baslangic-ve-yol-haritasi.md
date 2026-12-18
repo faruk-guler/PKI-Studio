@@ -1,14 +1,14 @@
-# Modül 00: Başlangıç ve Okuma Kılavuzu
+# Modül 00: Başlangıç ve Kullanım Kılavuzu
 
 ## Bu Set Nedir?
 
-PKI Studio; anahtar çifti ve X.509 sertifika kavramlarından başlayıp OpenSSL ile CA kurulumuna, Windows `certutil` ve AD CS tarafına, servis sertifikalarına (TLS, RDP, WinRM, VPN, 802.1X), otomasyona ve kriz yönetimine uzanan **okuma amaçlı** bir öğrenme setidir.
+PKI Studio; anahtar çifti ve X.509 sertifika kavramlarından başlayıp OpenSSL ile CA kurulumuna, Windows `certutil` ve AD CS tarafına, servis sertifikalarına (TLS, RDP, WinRM, VPN, 802.1X), otomasyona ve kriz yönetimine uzanan, bir sistem ve ağ yöneticisinin sertifika ve PKI işlerinde yaptığı her şeyi öğreten bir öğrenme setidir.
 
 Set boyunca iki araç ailesinin sözdizimi referans alınır:
 - **OpenSSL 3.x (Linux/WSL):** Kavramlar, format dönüşümleri, CSR akışı, Root + Intermediate CA kurulumu.
 - **Windows (certutil, certreq, AD CS, PowerShell):** Kurumsal sertifika depoları, iki katmanlı CA, servis binding'leri ve yaşam döngüsü operasyonları.
 
-> **Okuma modu:** Modüllerdeki komutlar ve `Beklenen:` çıktıları çözümlü örnek/referanstır; çalıştırma zorunluluğu yoktur. Örneklerdeki `/lab/pki/...` ve `C:\lab\pki\...` yolları, `lab.local` adları ve `PKI Lab` kuruluş adı temsilîdir. Amaç komut ezberlemek değil; bir sertifika sorunuyla karşılaşıldığında belirtiden nedeni bulabilmektir.
+> **Nasıl çalışılır:** Modüllerdeki komutları test ortamında kendin çalıştırıp `Beklenen:` çıktıyla karşılaştırarak ilerle. Örneklerdeki `/lab/pki/...` ve `C:\lab\pki\...` yolları, `lab.local` adları ve `PKI Lab` kuruluş adı temsilîdir. Amaç komut ezberlemek değil; sertifika işini anlayıp kendi başına yapabilmek ve bir sorunla karşılaştığında belirtiden nedeni bulabilmektir.
 
 ## Kimler İçin?
 
@@ -18,20 +18,20 @@ Set boyunca iki araç ailesinin sözdizimi referans alınır:
 
 Ön koşul olarak PKI bilgisi gerekmez; temel Linux ve Windows komut satırı aşinalığı örnekleri izlemeyi kolaylaştırır. Kavramlar Modül 01'de sıfırdan ele alınır.
 
-## Okuma Döngüsü
+## Çalışma Döngüsü
 
 Her modül aynı yapıyı izler:
 
-1. **Kavram:** Konunun zihinsel modeli; tablolar ve karar ölçütleri.
-2. **Çözümlü örnek:** Komut + beklenen çıktı. "Tahmin et" kutularında cevabını önce kendin yaz, sonra örneğin beklenen çıktısıyla karşılaştır.
-3. **Vaka (boz-onar):** Bozuk bir durumun belirtisinden teşhise ve onarıma okunması; gerçek hayattaki arıza senaryolarının masa başı provası.
-4. **Sık hatalar:** En yaygın yanlışlar ve doğru kalıplar.
+1. **Giriş:** Modülün ne olduğu, ne zaman açılacağı, sık geçen terimler ve önkoşul. Bir konuya bakacaksan buradan başla.
+2. **Hedef ve Kavram:** Ne öğreneceğin; konunun zihinsel modeli, tablolar ve karar ölçütleri.
+3. **Çözümlü örnek:** Komut + beklenen çıktı. "Tahmin et" kutularında cevabını önce kendin yaz, sonra örneğin beklenen çıktısıyla karşılaştır.
+4. **Beklenen çıktı, Sık hatalar, Kaynaklar:** Örneklerin özeti, en yaygın yanlışlar ve doğru kalıplar, ek okuma.
 
 Çıktı yorumlama takıldığında Modül 09'un teşhis ağacına dönülür; terimler için Terminoloji.md referanstır.
 
-## Okuma Sırası
+## Çalışma Sırası
 
-Modüller numaralı sırayla okunacak şekilde yazılmıştır:
+Modüller numaralı sırayla öğrenilecek şekilde yazılmıştır:
 
 - **01–04 (kavram + OpenSSL):** Anahtar/sertifika, formatlar, CSR, CA hiyerarşisi. Modül 02, Modül 01'in örnek dosyalarını kullanır; Modül 04'ün CA'sı sonraki birçok modülün girdisidir.
 - **05–08 (Windows kurumsal taraf):** Depolar, iki katmanlı AD CS, servis yenileme, izleme/güvenlik. Modül 05'in depo/PFX bilgisi 06–07'nin temelidir.
@@ -40,10 +40,11 @@ Modüller numaralı sırayla okunacak şekilde yazılmıştır:
 - **14–16 (servisler + ağ):** Windows servisleri, Linux servisleri/güven deposu, 802.1X/VPN/cihaz enrollment.
 - **17–18 (modern + otomasyon):** SSH sertifikaları, ACME, step-ca, certbot ve yenileme döngüsü.
 - **19–20 (kriz + ileri konular):** İhlal/iptal/rotasyon runbook'u ve karar düzeyinde ileri konular.
+- **21–25 (tamamlayıcı):** Public sertifika alma, ECC anahtarlar, ürün bazlı sertifika (Exchange/SQL/ADFS/RDS), envanter ve süre izleme, demo ve test ortamları (self-signed, mini CA, güven deposu).
 
 ## Güvenlik Kuralları
 
-Örnekler okunurken değil, komutlar gerçek bir ortamda denenirse bu kurallar bağlayıcıdır:
+Komutlar gerçek bir ortamda çalıştırılırsa bu kurallar bağlayıcıdır:
 
 - Test CA sertifikaları üretim sunucularının veya günlük çalışma makinesinin **Trusted Root** deposuna eklenmez; eklendiyse işlem sonunda kaldırılır.
 - Gerçek üretim verisi, kurum adı veya parola kullanılmaz; örnek kimlikler `lab.local` ve `PKI Lab` üzerine kuruludur.

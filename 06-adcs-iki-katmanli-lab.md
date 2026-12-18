@@ -1,5 +1,32 @@
 # Modül 06: AD CS ile 2 Katmanlı CA
 
+## Giriş
+
+Active Directory ortamında **iki katmanlı Microsoft CA** (AD CS) kurulumunu anlatır: çevrimdışı Root CA ve ona bağlı, AD ile bütünleşik Issuing CA. Sertifikaların GPO ile kullanıcı ve bilgisayarlara otomatik dağıtılması da buradadır.
+
+**Ne zaman bu modüle gelirsin:**
+- Şirket içinde Windows tabanlı kurumsal CA kuracaksan,
+- Kullanıcı/bilgisayar sertifikalarının otomatik dağıtılmasını (autoenrollment) istiyorsan,
+- AIA/CDP adreslerini nasıl yayımlayacağını bilmek istiyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Standalone Root CA** | AD'ye bağlı olmayan, çevrimdışı tutulan kök CA |
+| **Enterprise Subordinate (Issuing) CA** | AD'ye bağlı, şablonla ve otomatik sertifika basan alt CA |
+| **Enterprise Root CA** | Domain üyesi, çevrimiçi ve kendini imzalayan kök. Kurulumu kolaydır ama kök çevrimdışı tutulamadığı için üretimde önerilmez (Kavram bölümü) |
+| **Standalone Subordinate CA** | AD'ye bağlı olmayan alt CA; şablon ve autoenrollment kullanmaz. Bu sette kurulmaz (Kavram bölümü) |
+| **`CAPolicy.inf`** | CA kurulmadan önce yaşam süresi, pathlen ve CRL periyodunu belirleyen dosya |
+| **AIA / CDP** | Sertifikada yazan, CA sertifikası ve CRL'in yayımlandığı adresler |
+| **Certificate Template** | Hangi sertifikanın hangi ayarlarla ve kimlere basılacağını tanımlayan şablon |
+| **Autoenrollment** | GPO ile sertifikanın otomatik talep edilip yenilenmesi |
+| **`dspublish`** | Root CA sertifikasını Active Directory'ye yayımlayan `certutil` komutu |
+
+**Önkoşul:** Modül 01–05 ve temel AD bilgisi.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -15,7 +42,17 @@ Bu modülün sonunda:
 ## Kavram
 
 ### Standalone Root CA vs Enterprise Subordinate CA
-AD CS'te iki temel CA rolü vardır:
+AD CS'te **dört CA tipi** vardır; iki ayrımın birleşimidir: **Root mu Subordinate mi** (en üstte kendini mi imzalar, yoksa üstteki bir CA mı imzalar) ve **Enterprise mı Standalone mı** (Active Directory'ye bağlı ve şablonlu mu, değil mi):
+
+| | **Root** (kendini imzalar) | **Subordinate** (üstteki CA imzalar) |
+| :--- | :--- | :--- |
+| **Enterprise** (AD'ye bağlı, şablon + autoenrollment) | **Enterprise Root CA** | **Enterprise Subordinate CA** |
+| **Standalone** (AD'ye bağlı değil, şablonsuz) | **Standalone Root CA** | **Standalone Subordinate CA** |
+
+- **Enterprise Root CA:** Domain üyesi, çevrimiçi ve kendi kendini imzalayan kök. Sertifikasını AD'ye otomatik yayımlar, şablonla ve otomatik sertifika basar. **Kök çevrimiçi kaldığı için anahtarı çevrimdışı tutulamaz;** sızarsa tüm güven biter (Modül 04 "Root CA sızarsa"). Bu yüzden üretim için önerilmez; küçük bir lab veya tek katmanlı basit kurulum için kullanılır.
+- **Standalone Subordinate CA:** AD'ye bağlı olmayan alt CA. Şablon ve autoenrollment kullanmaz; elle onay veya özel senaryolar içindir. Bu sette kurulmaz.
+
+Bu sette seçilen **üretim yapısı** ise şu iki rolün birleşimidir:
 - **Standalone Root CA:** Domain üyesi olmak zorunda değildir (hatta **Workgroup** olması önerilir). AD veritabanına veya şablonlara ihtiyaç duymaz. Subordinate CA'yı imzaladıktan sonra kapatılır (**Offline**).
 - **Enterprise Subordinate CA:** Active Directory'ye entegredir. Sertifika şablonlarını (Template) AD'den okur, GPO ile otomatik dağıtım (**Autoenrollment**) yapar ve kullanıcı/bilgisayar nesnelerine göre yetkilendirme uygular.
 
@@ -125,6 +162,8 @@ certutil -crl
 
 `C:\Windows\System32\CertSrv\CertEnroll\` içindeki Root `.crt` (ör. `ROOTCA01_PKI-Lab-Root-CA.crt`) ve `.crl` (ör. `PKI-Lab-Root-CA.crl`) dosyaları `C:\lab\pki\06-adcs\` klasörüne kopyalanıp `SUBCA01` / `DC01` tarafına taşınır.
 
+> **CRL yenileme payı:** Root CRL 1 yıl geçerlidir ve Root offline olduğu için yenilemeyi kaçırmak tüm zinciri kırar. Geçerlilik bitmeden önce istemcilerin eski CRL'i kullanabilmesi için `certutil -setreg CA\CRLOverlapPeriod "Weeks"` ve `certutil -setreg CA\CRLOverlapUnits 4` ile geçiş payı tanımlanır (ardından `Restart-Service certsvc`, `certutil -crl`).
+
 ### Örnek 3: Root CA'yı Active Directory ve HTTP Yayın Noktasına Aktar
 
 > **ÜRETİMDE DİKKAT:** `certutil -dspublish ... RootCA` komutu domain'deki **tüm** makinelere güvenilen kök CA dağıtır; yalnızca doğrulanmış CA sertifikası için çalıştırılmalıdır.
@@ -135,6 +174,13 @@ certutil -dspublish -f C:\lab\pki\06-adcs\ROOTCA01_PKI-Lab-Root-CA.crt RootCA
 ```
 
 *(Dosya adını kendi `CertEnroll` klasöründeki gerçek `.crt` adıyla değiştir. Root CA sertifikasını `NTAuthCA` deposuna **ekleme**; oraya yalnızca Issuing/SubCA eklenir.)*
+
+Root CRL'i de AD'ye yayınla ve `SUBCA01` üzerinde güveni tazele; aksi halde SubCA kurulumu "revocation server offline" hatasıyla takılabilir:
+```cmd
+certutil -dspublish -f C:\lab\pki\06-adcs\PKI-Lab-Root-CA.crl
+gpupdate /force
+```
+*(`SUBCA01` üzerinde Root sertifikasının `Cert:\LocalMachine\Root` altında göründüğünü kontrol et.)*
 
 `SUBCA01` üzerinde HTTP AIA/CDP yayını için IIS rolü (`Web-Server`) kurulur, `C:\inetpub\wwwroot\certdata` klasörü oluşturulur, DNS'te `pki.lab.local` kaydı `SUBCA01`'e yönlendirilir ve Root `.crt` + `.crl` dosyaları buraya kopyalanır:
 ```powershell
@@ -181,7 +227,7 @@ Install-AdcsCertificationAuthority `
 ```cmd
 certreq -submit -config "ROOTCA01\PKI-Lab-Root-CA" C:\lab\pki\06-adcs\subca01.req
 ```
-*(Çıktıdaki `RequestId` numarasını not et, örn. `2`.)*
+*(Çıktıdaki `RequestId` numarasını not et, örn. `2`. Standalone CA istekleri otomatik onaylamaz; istek "Pending" kalır, bu yüzden aşağıdaki `-resubmit` adımı gerekir. Aşağıdaki komutlar doğrudan `ROOTCA01` üzerinde çalıştığı için `-config` gerekmez; başka makineden çalıştırılırsa `-config "ROOTCA01\PKI-Lab-Root-CA"` eklenir.)*
 ```cmd
 certutil -resubmit 2
 certreq -retrieve 2 C:\lab\pki\06-adcs\subca01.crt
@@ -238,37 +284,12 @@ certutil -pulse
 
 ---
 
-## Vaka (boz-onar): Delta CRL İndirilemiyor (IIS Allow double escaping)
-
-**1) Bozuk durum — Örnek 3'teki IIS ayarı atlanır:** `SUBCA01` üzerinde `certdata` için Request Filtering ayarı yapılmaz; Issuing CA delta CRL üretir ve `C:\inetpub\wwwroot\certdata\` altında `PKI-Lab-Issuing-CA-01+.crl` dosyası oluşur.
-
-**2) Belirti — Delta CRL URL'si 404 verir:** Test istemcide delta CRL indirilmeye çalışılır:
-```powershell
-Invoke-WebRequest "http://pki.lab.local/certdata/PKI-Lab-Issuing-CA-01+.crl" -OutFile C:\lab\pki\06-adcs\delta.crl
-```
-`404.11` (URL Double Escaped) hatası döner; `+` içermeyen standart CRL (`PKI-Lab-Issuing-CA-01.crl`) sorunsuz iner. İstemcide iptal kontrolü `Revocation function was unable to check revocation` hatasına düşer.
-
-> **Tahmin et:** Dosya diskte varken URL neden 404 veriyor? Cevabını önce kendin yaz, sonra teşhis adımıyla karşılaştır.
-
-**Beklenen:** IIS logunda `404 11` alt kodu görülür; hata, URL'deki `+` karakterinin çift kaçış (double escaping) filtresine takıldığını gösterir.
-
-**3) Teşhis — IIS logu ve disk karşılaştırılır:**
-```powershell
-Get-ChildItem C:\inetpub\wwwroot\certdata\*.crl | Select-Object Name
-```
-Dosya adı `+` içerir; IIS varsayılanı `+` içeren URL'leri engeller (IIS request filtering belgesi: `404.11` = URL Double Escaped, `allowDoubleEscaping` varsayılanı `false`).
-
-**4) Onar — Allow double escaping açılır:** IIS Manager → `certdata` → **Request Filtering** → **Edit Feature Settings** → **Allow double escaping** işaretlenir. Aynı URL tekrar istendiğinde `200` döner ve istemcide `certutil -verify -urlfetch` iptal kontrolü tamamlanır. Geri alma: ayarın işareti kaldırılır; ancak delta CRL kullanılıyorsa bu ayar zorunludur.
-
----
-
 ## Beklenen çıktı (toplu özet)
 
 1. **`certutil -dspublish ... RootCA`**: `Certificate added to DS store.` mesajı görünür.
 2. **`SUBCA01` üzerinde `certsvc` başlatma**: Hata vermeden `The Active Directory Certificate Services service was started successfully.` döner ve `C:\inetpub\wwwroot\certdata\` altında `PKI-Lab-Issuing-CA-01.crl` ile `PKI-Lab-Issuing-CA-01+.crl` dosyaları oluşur.
 3. **`certutil -verify -urlfetch` (`subca01.crt`)**: `http://pki.lab.local/certdata/...` üzerinden AIA ve CDP dosyaları indirilip `Verified` görünür.
 4. **Test istemcide `certutil -pulse` sonrası**: `Get-ChildItem Cert:\LocalMachine\My` altında `Lab-Workstation` şablonundan alınmış sertifika görünür.
-5. **Vaka (delta CRL)**: `+` içeren URL `404.11` verir → IIS `Allow double escaping` kapalıdır → ayar açılır → `200` döner ve istemcide iptal kontrolü tamamlanır.
 
 ---
 
@@ -279,6 +300,8 @@ Dosya adı `+` içerir; IIS varsayılanı `+` içeren URL'leri engeller (IIS req
 - **Root CA'yı HTTP AIA/CDP'ye açmadan SubCA imzalamak:** SubCA sertifikasının içindeki CDP URL'si sonradan değiştirilemez (Root yeniden imzalayana kadar). URL tasarımı Root CA ilk imzayı atmadan önce kesinleştirilmelidir.
 - **SubCA kurulumu öncesi Root sertifikasının AD'de olmaması:** `SUBCA01` üzerindeki `certsvc`, üst Root CA'ya güvenemezse servis başlamaz (`The certification authority could not be started` / `Untrusted root`).
 - **IIS `Allow double escaping` unutmak:** Delta CRL (`+` içeren dosya adı) indirilemediği için istemcilerde iptal kontrolü (`Revocation function was unable to check revocation`) hataya düşer.
+
+**Kapsam dışı:** Online Responder (OCSP) kurulumu bu modülde yoktur; OCSP kavramı Modül 11'dedir. Komut çıktıları ve adımlar gerçek bir AD laboratuvarında doğrulanmamış referanslardır.
 
 İki katmanlı AD CS bu modülle kurulur: offline Root, Enterprise Issuing CA, AIA/CDP yayını, şablon ve autoenrollment. Modül 07'de (vCenter, IIS ve LDAPS Yenileme) bu CA'nın ürettiği sertifikaların gerçek servislerde yenilenmesi ve binding'i ele alınır: süresi dolan bir sertifika servise kesintisiz nasıl taşınır.
 

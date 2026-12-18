@@ -1,5 +1,29 @@
 # Modül 07: vCenter, IIS ve LDAPS Sertifika Yenileme
 
+## Giriş
+
+Üretimde sık yenilenen **dört servisin** sertifika değişimini adım adım anlatır: VMware vCenter ve ESXi, Windows IIS ve Active Directory LDAPS. Her biri farklı yere bağlı olduğu için yenileme yöntemi de farklıdır.
+
+**Ne zaman bu modüle gelirsin:**
+- vCenter, ESXi, IIS veya domain controller sertifikasının süresi yaklaşıyorsa,
+- Yeni sertifikayı kurdun ama servis eski sertifikayı sunmaya devam ediyorsa.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Machine SSL** | vCenter'ın web arayüzünü sunan sertifika |
+| **VECS / `vecs-cli`** | vCenter'ın sertifika deposu ve komut satırı aracı |
+| **VMCA** | vCenter'ın kendi dahili CA'sı; varsayılan sertifikaları o basar |
+| **`rui.crt`** | ESXi host sertifikası dosyası |
+| **IIS binding / SNI** | Bir siteye hangi sertifikanın bağlanacağı; SNI ile tek IP'de birden çok ad sunulur |
+| **LDAPS (636)** | LDAP'ın TLS'li hali; domain controller sertifikası seçim kurallarına bağlıdır |
+| **`NTDS\Personal`** | Domain controller'ın LDAPS için bakabileceği ayrı sertifika deposu |
+
+**Önkoşul:** Modül 05 (certutil ve Windows depoları), Modül 06 önerilir.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -192,42 +216,12 @@ openssl s_client -connect esx01.lab.local:443 -servername esx01.lab.local -showc
 
 ---
 
-## Vaka (boz-onar): IIS AddSslCertificate — error 183
-
-**1) Bozuk durum — Örnek B2'deki silme adımı atlanır:** Yeni PFX `LocalMachine\My` deposuna yüklenir, ancak `netsh http delete sslcert` çalıştırılmadan doğrudan `AddSslCertificate` çağrılır.
-
-**2) Belirti — Binding hatası:**
-```powershell
-$binding = Get-WebBinding -Name "Default Web Site" -Protocol "https" -Port 443
-$binding.AddSslCertificate("<YENI_THUMBPRINT>", "My")
-```
-`"Cannot create a file when that file already exists"` (error 183) hatası alınır; site eski sertifikayı sunmaya devam eder.
-
-> **Tahmin et:** Yeni sertifika depoda dururken binding neden hata veriyor? Cevabını önce kendin yaz, sonra teşhis adımıyla karşılaştır.
-
-**Beklenen:** Hata, HTTP.SYS seviyesinde portta zaten bir SSL kaydı olduğunu gösterir; sorun sertifika dosyasında değil, mevcut bağlama kaydındadır.
-
-**3) Teşhis — HTTP.SYS kaydı görüntülenir:**
-```cmd
-netsh http show sslcert
-```
-`0.0.0.0:443` (SNI kullanılıyorsa `iis01.lab.local:443`) kaydında eski thumbprint görünür.
-
-**4) Onar — Eski kayıt silinir, yeni bağlanır:**
-```cmd
-netsh http delete sslcert ipport=0.0.0.0:443
-```
-*(SNI binding için: `netsh http delete sslcert hostnameport=iis01.lab.local:443`.)* Ardından `AddSslCertificate` yeniden çalıştırılır; `openssl s_client -connect iis01.lab.local:443 -servername iis01.lab.local` çıktısında yeni sertifikanın `serial` ve `dates` bilgileri görülür. Geri alma: aynı delete + add kalıbı eski thumbprint ile uygulanır.
-
----
-
 ## Beklenen çıktı (toplu özet)
 
 1. **vCenter `openssl s_client` ve `vecs-cli` (`Örnek A3`)**: `issuer` alanında `VMCA` yerine özel CA'nın (`PKI-Lab-Issuing-CA-01`) imzası görünür; `vecs-cli` çıktısında yeni `Not After` ve `Issuer` doğrulanır.
 2. **IIS `Get-WebBinding` (`Örnek B2`)**: Mevcut HTTP.SYS kaydı silindikten sonra `AddSslCertificate` hatasız tamamlanır ve `certificateHash` değeri `<YENI_THUMBPRINT>` olarak güncellenir.
 3. **LDAPS `ldifde` ve `openssl s_client` (`Örnek C2-C3`)**: `ldifde` `1 entry modified successfully.` çıktısı verir; 636 portundan dönen `serial` ve `dates` bilgileri yeni sertifikayla eşleşir.
 4. **ESXi `openssl x509` (Senaryo D)**: Varsayılan modda `issuer` VMCA; custom CA değişiminden sonra kurumsal CA ve güncel `dates`.
-5. **Vaka (IIS error 183)**: Eski HTTP.SYS kaydı silinmeden `AddSslCertificate` → error 183 → `netsh http show sslcert` çakışmayı gösterir → delete + add → yeni sertifika sunulur.
 
 ---
 

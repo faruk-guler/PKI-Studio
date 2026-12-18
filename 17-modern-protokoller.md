@@ -1,13 +1,35 @@
 # Modül 17: Modern Protokoller — SSH Sertifikaları, ACME, step-ca
 
+## Giriş
+
+Klasik web sertifikalarının ötesinde **iki modern yöntemi** anlatır: SSH sertifikaları ve ACME ile otomatik sertifika alma.
+
+**Ne zaman bu modüle gelirsin:**
+- SSH anahtarlarını tek tek dağıtmak yerine CA ile yönetmek istiyorsan,
+- Sertifikaları otomatik almak ve yenilemek istiyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **SSH certificate** | SSH CA'sının imzaladığı, kısa ömürlü giriş sertifikası (X.509 değildir) |
+| **Principal** | SSH sertifikasının hangi kullanıcı adı için geçerli olduğu |
+| **`TrustedUserCAKeys`** | sshd'nin hangi CA'ya güveneceğini belirten ayar |
+| **KRL** | SSH'ın iptal listesi |
+| **ACME** | Sertifika talebini ve alan doğrulamayı otomatikleştiren protokol (RFC 8555) |
+| **step-ca** | Kendi ACME ve SSH CA'nı kurmaya yarayan açık kaynak sunucu |
+
+**Önkoşul:** Modül 04 ve 10.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
 - SSH kullanıcı/host sertifikası üretimini ve imzalanmasını, kısa ömür ve principal kavramlarını,
 - Test sshd'de `TrustedUserCAKeys` + `AuthorizedPrincipalsFile` ile sertifika girişinin doğrulanmasını,
 - KRL ile anahtar/sertifika iptalini,
-- ACME akışını (RFC 8555) ve step-ca'da ACME ucunun açılmasını,
-- Principal uyuşmazlığı arızasının log'dan teşhis ve onarımını
+- ACME akışını (RFC 8555) ve step-ca'da ACME ucunun açılmasını
 
 öğrenmiş olacaksın.
 
@@ -101,6 +123,8 @@ ssh -i user01 -o CertificateFile=user01-cert.pub \
   -p 2222 user01@127.0.0.1 "id"
 ```
 
+> **Ortam notu:** `useradd` kilitli hesap (`!`) açar; test config'inde `UsePAM yes` yoksa sshd bazı sistemlerde anahtar/sertifika girişini "account is locked" diyerek reddedebilir. Bu durumda config'e `UsePAM yes` eklenir veya hesap `sudo usermod -p '*' user01` ile parolasız ama kilitsiz yapılır.
+
 **Beklenen (Örnek 2):** `sshd -t` sessiz (config geçerli); `ssh` çıktısı `uid=...(user01)` — parola/authorized_keys olmadan **sertifika ile** giriş.
 
 **Geri alma:**
@@ -110,6 +134,8 @@ sudo kill "$(cat /lab/pki/17-modern/sshd-test/sshd.pid)"
 ```
 
 ### Örnek 3: Host Sertifikası ve KRL İptali
+
+> **Uygulama notu:** Örnek sadelik için host sertifikasını da `ssh-user-ca` ile imzalar. Üretimde kullanıcı CA'sı ve host CA'sı **ayrı anahtarlardır**; aynı anahtar iki rolü taşırsa bir ihlal hem kullanıcı hem host güvenini düşürür.
 
 Host sertifikası:
 ```bash
@@ -154,30 +180,6 @@ curl --cacert "$(step path)/certs/root_ca.crt" https://127.0.0.1:9000/acme/acme/
 
 **Beklenen (Örnek 4):** `directory` JSON'unda `newNonce`, `newAccount`, `newOrder`, `revokeCert` uçları görünür — özel ACME sunucusu hazırdır. certbot'un bu uca bağlanması ve renewal otomasyonu **Modül 18**'de ele alınır.
 
-### Örnek 5: Vaka (boz-onar) — Principal Uyuşmazlığı
-
-**1) Bozuk durum — sertifika yanlış principal ile yeniden imzalanır:**
-```bash
-ssh-keygen -s ssh-user-ca -I user01@lab.local -n admin -V +1h user01.pub
-```
-
-**2) Belirti:**
-```bash
-ssh -i user01 -o CertificateFile=user01-cert.pub -o UserKnownHostsFile=/dev/null \
-  -o StrictHostKeyChecking=no -p 2222 user01@127.0.0.1 "id"
-```
-
-**Beklenen (Örnek 5):** `Permission denied (publickey)`. Test sshd VERBOSE logunda (journalctl veya sshd çıktısı) sertifikanın principal'ının `admin` olduğu, `principals/user01` dosyasının ise `user01` beklediği görülür.
-
-**3) Teşhis:**
-```bash
-ssh-keygen -L -f user01-cert.pub | grep -A 2 Principals
-cat principals/user01
-```
-İki liste kesişmiyor — kimlik eşleşmesi hatası (X.509'daki SAN uyuşmazlığının SSH karşılığı, B sınıfı mantığı).
-
-**4) Onarım:** `-n user01` ile yeniden imzalanır → giriş `uid=...(user01)`. Alternatif onarım: `principals/user01` dosyasına `admin` satırı eklemek (yetki genişletmesi — üretimde onay gerektirir). Geri alma: doğru principal'lı sertifika zaten onarımdır; principals dosyası değiştirildiyse eski haline döndürülür.
-
 ---
 
 ## Beklenen çıktı (toplu özet)
@@ -186,7 +188,6 @@ cat principals/user01
 2. **Örnek 2:** `sshd -t` sessiz + `uid=...(user01)`.
 3. **Örnek 3:** host certificate çıktısı; KRL sonrası `Permission denied`; boş KRL ile dönüş.
 4. **Örnek 4:** ACME directory JSON uçları.
-5. **Örnek 5:** principal `admin` vs beklenen `user01` → onarım sonrası başarılı giriş.
 
 ---
 

@@ -1,5 +1,29 @@
 # Modül 14: Windows Servisleri — RDP, WinRM, IPPS, S/MIME, EFS, Code Signing
 
+## Giriş
+
+Windows'ta **sunucu ve kullanıcı sertifikalarının bağlandığı yerleri** anlatır: RDP, WinRM, yazdırma, e-posta imzası, dosya şifreleme (EFS) ve kod imzalama. Her servis sertifikayı kendi yöntemiyle seçer.
+
+**Ne zaman bu modüle gelirsin:**
+- RDP bağlanırken sertifika uyarısı alıyorsan,
+- WinRM'i HTTPS'e taşıyacaksan,
+- S/MIME, EFS veya code signing sertifikası kuracaksan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Binding** | Bir servisin hangi sertifikayı kullanacağını belirleyen eşleme |
+| **RDP listener** | RDP'nin TLS için sertifikayı okuduğu bileşen |
+| **WinRM HTTPS (5986)** | Uzak PowerShell'in TLS'li portu |
+| **EKU** | Sertifikanın hangi amaçla kullanılabileceğini belirleyen uzantı (ör. Server Authentication, Secure Email) |
+| **EFS** | Windows dosya şifreleme sistemi |
+| **Code signing / timestamp (TSA)** | Kod imzalama; zaman damgası sertifika bitse de imzanın geçerli kalmasını sağlar |
+
+**Önkoşul:** Modül 05 ve 06.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -7,7 +31,7 @@ Bu modülün sonunda:
 - WinRM'in HTTPS'e taşınmasını ve listener doğrulamasını,
 - IPPS yazdırmanın sertifika gereksinimini,
 - S/MIME ve code signing sertifikalarının doğru EKU ile üretimini ve kullanımını,
-- EFS şifreleme/yedek/kurtarma döngüsünün vaka (boz-onar) üzerinden işleyişini
+- EFS şifreleme/yedek/kurtarma döngüsünün işleyişini
 
 öğrenmiş olacaksın.
 
@@ -175,32 +199,6 @@ Get-AuthenticodeSignature .\test.ps1 | Format-List Status, SignerCertificate
 ```
 **Beklenen:** `Status : Valid` (kök güveni olan makinede). Timestamp için halka açık bir TSA (`-TimestampServer`) gerekir; örnek ortamda TSA yoktur → imza sertifika süresiyle sınırlıdır (Kavram §6).
 
-### Örnek 6: Vaka (boz-onar) — EFS Anahtar Kaybı ve Kurtarma (CLIENT01)
-
-**1) Test dosyası şifrelenir ve yedeği alınır:**
-```powershell
-"lab gizli veri" > test.txt
-cipher /e test.txt
-cipher /c test.txt
-cipher /x
-```
-**Beklenen:** `cipher /c` sertifikayı ve (varsa) recovery agent'ları listeler; `cipher /x` parola sorar ve EFS sertifika+anahtar yedeğini `.pfx` olarak dışa aktarır. Yedek dosyası `C:\lab\pki\14-win-servis\` altına taşınır.
-
-**2) Bozuk durum — EFS sertifikası depodan silinir:**
-```powershell
-certutil -user -store My
-certutil -user -delstore My "<EFS-sertifika-seri-numarası>"
-```
-Dosya açılmaya çalışıldığında → **erişim reddedilir** (anahtar yok).
-
-> **Tahmin et:** Yedek alınmamış olsaydı bu noktadan dönüş var mıydı? DRA politikası neyi kurtarırdı?
-
-**3) Onarım — yedekten geri yükleme:**
-```powershell
-certutil -user -importpfx C:\lab\pki\14-win-servis\<efs-yedek>.pfx
-```
-Dosya yeniden açılır. **Geri alma kuralı:** Bozuk durum yalnızca yedek doğrulandıktan sonra oluşturulur; yedek yoksa sertifika silinmez.
-
 ---
 
 ## Beklenen çıktı (toplu özet)
@@ -210,7 +208,6 @@ Dosya yeniden açılır. **Geri alma kuralı:** Bozuk durum yalnızca yedek doğ
 3. **Örnek 3:** HTTPS listener 5986 + doğru thumbprint; `Test-WSMan -UseSSL` başarılı.
 4. **Örnek 4:** `https://print01.lab.local/printers` TLS uyarısız açılır.
 5. **Örnek 5:** secureEmail EKU doğrulandı; `Get-AuthenticodeSignature` `Valid`.
-6. **Örnek 6:** Şifreli dosya → sertifika silindi → erişim yok → PFX import → erişim var.
 
 ---
 
@@ -220,7 +217,7 @@ Dosya yeniden açılır. **Geri alma kuralı:** Bozuk durum yalnızca yedek doğ
 - **NETWORK SERVICE key iznini atlamak:** Registry yönteminde private key'e NETWORK SERVICE Read verilmezse RDP sertifikayı kullanamaz.
 - **WinRM'de self-signed sertifika kullanmak:** HTTPS listener self-signed sertifikayı reddeder (`0x80338115`); kurumsal CA sertifikası zorunludur.
 - **IPPS'i IPP sanmak:** `http://.../printers` şifresizdir; istemci URL'si `https` olmalı ve binding doğru sertifikaya bağlanmalıdır.
-- **EFS yedeği almadan sertifika silmek:** Geri dönüşü olmayan veri kaybı; vaka sırası yedek → bozuk durum → onarım'dır.
+- **EFS yedeği almadan sertifika silmek:** Geri dönüşü olmayan veri kaybı; doğru sıra önce yedek, sonra değişikliktir.
 - **Code signing'i public güven sanmak:** Dahili CA imzası yalnızca kuruma güvenen makinelerde geçerlidir; internet dağıtımı için public CA + itibar süreçleri gerekir (Modül 10).
 - **Timestamp'siz imzayı uzun ömürlü sanmak:** Sertifika bitince imza doğrulaması düşer; üretim imzalarında TSA zorunludur.
 

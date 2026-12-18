@@ -1,5 +1,29 @@
 # Modül 15: Linux Servisleri ve Güven Deposu — Nginx/Apache TLS, Trust Store, CRL Dağıtımı, SAML
 
+## Giriş
+
+Linux'ta sertifikaların **sistem güven deposuna eklenmesini**, Nginx/Apache'e bağlanmasını ve CRL'in HTTP ile dağıtımını anlatır.
+
+**Ne zaman bu modüle gelirsin:**
+- Özel CA kökünü Linux sunucularına güvendireceksen,
+- Nginx veya Apache'i TLS ile yayına alacaksan,
+- Sertifikan tarayıcıda çalışıp `curl`'de hata veriyorsa.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Güven deposu** | İşletim sisteminin güvendiği kök sertifikaların bulunduğu yer |
+| **`update-ca-certificates` / `update-ca-trust`** | Debian/Ubuntu / RHEL tarafında güven deposunu güncelleyen komutlar |
+| **`fullchain`** | Sunucu sertifikası + ara CA dosyası |
+| **`nginx -t`** | Yapılandırmayı sınar ama zincir tamlığını denetlemez |
+| **CRL dağıtımı** | İptal listesinin istemcilerin indirebileceği HTTP adresinde yayımlanması |
+| **SAML metadata** | Kimlik sağlayıcının imza sertifikasını taşıyan XML; TLS sertifikasından ayrıdır |
+
+**Önkoşul:** Modül 04.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -7,7 +31,7 @@ Bu modülün sonunda:
 - Nginx/Apache'e fullchain + anahtar bağlanmasını ve `curl` ile uçtan uca doğrulamayı,
 - CRL'nin HTTP üzerinden dağıtımını ve istemciye indirilmesini,
 - SAML metadata'sındaki gömülü sertifikanın incelenmesini ve TLS/imza sertifikası ayrımını,
-- Eksik zincir arızasının `nginx -t`'nin yakalayamadığını görerek teşhis edilmesini
+- Eksik zincirin `nginx -t` ile yakalanmadığını ve `s_client` ile nasıl denetleneceğini
 
 öğrenmiş olacaksın.
 
@@ -41,7 +65,7 @@ Windows'taki tek merkezi deponun (Modül 05) Linux karşılığı **dağıtım a
 - Nginx: `ssl_certificate` = **fullchain** (önce Leaf, sonra Intermediate; Root gerekmez — istemcinin güven deposunda zaten olmalıdır), `ssl_certificate_key` = private key. Sıra tersse Nginx yanlış sertifikayı sunucu sertifikası sanır (Modül 04 Sık hatalar).
 - Anahtar eşleşmesi Modül 09 E sınıfı kontrolüyle yapılır: public key SHA-256 özetleri karşılaştırılır.
 - Apache 2.4.8+: `SSLCertificateFile` zinciri de yükler; `SSLCertificateChainFile` **kullanımdan kaldırılmıştır** (resmî mod_ssl belgesi).
-- `nginx -t` / `apachectl configtest` sözdizimini ve anahtar eşleşmesini kontrol eder; **zincir tamlığını kontrol etmez** — eksik intermediate ile de "ok" der (Örnek 6 vakası).
+- `nginx -t` / `apachectl configtest` sözdizimini ve anahtar eşleşmesini kontrol eder; **zincir tamlığını kontrol etmez** — eksik intermediate ile de "ok" der.
 - Değişiklik sonrası `reload` (kesintisiz) yeterlidir; `restart` aktif bağlantıları keser.
 
 ### 3. CRL'nin HTTP Dağıtımı
@@ -184,29 +208,41 @@ sed -n 's/.*<ds:X509Certificate>\(.*\)<\/ds:X509Certificate>.*/\1/p' metadata.xm
 
 **Beklenen (Örnek 5):** `subject=C=TR, O=PKI Lab, CN=web01.lab.local` ve geçerlilik tarihleri — metadata'dan çıkarılan sertifika birebir doğrulanır. Gerçek SAML'de bu alan **imza sertifikası** taşır (TLS sertifikası değil); rollover'da iki sertifika yan yana yayınlanır (Kavram §4).
 
-### Örnek 6: Vaka (boz-onar) — Eksik Zincir
+### Örnek 6: Sistem Genelinde TLS Politikası ve DH Parametresi
 
-**1) Bozuk durum — fullchain yerine yalnız leaf sunulur:**
-`/etc/nginx/sites-available/pki-lab` içinde `ssl_certificate` satırı `web01.crt` (leaf) olarak değiştirilir.
+**OpenSSL yapılandırmasıyla en düşük TLS sürümü.** OpenSSL'e "TLS 1.3'ten eskisini kabul etme" demek için yapılandırma dosyasında şu zincir **tamamlanmalıdır**; eksik halka olursa satırlar sessizce yok sayılır:
+```ini
+openssl_conf = openssl_init            # dosyanın EN BAŞINDA
 
-**2) Belirti:**
-```bash
-sudo nginx -t && sudo service nginx reload
-curl https://localhost/
+[openssl_init]
+ssl_conf = ssl_sect
+
+[ssl_sect]
+system_default = system_default_sect
+
+[system_default_sect]
+MinProtocol = TLSv1.2                  # deneme için TLSv1.3 yazılabilir
+CipherString = DEFAULT@SECLEVEL=2      # zayıf algoritmaları ve 2048 bit altı RSA'yı reddeder
 ```
-
-> **Tahmin et:** `nginx -t` ne der? `curl` ne hatası verir?
-
-**Beklenen (Örnek 6):** `nginx -t` **başarılı** (zincir tamlığını kontrol etmez); `curl` → `SSL certificate problem: unable to get local issuer certificate` (OpenSSL error 20, Modül 09 C sınıfı).
-
-**3) Teşhis — sunucunun gönderdiği zinciri say:**
+Sistem dosyasını değiştirmeden denemek için ayrı bir dosyayı `OPENSSL_CONF` ile ver:
 ```bash
-openssl s_client -connect localhost:443 -servername localhost -showcerts </dev/null 2>/dev/null | \
-  grep -c "BEGIN CERTIFICATE"
+OPENSSL_CONF=min13.cnf openssl s_client -connect eski-sunucu:443        # sunucu yalnız TLS 1.2 veriyorsa reddedilir
 ```
-`1` döner: Intermediate eksik. Sağlam sunucuda `2` olmalıdır.
+**Beklenen (denendi):** `MinProtocol = TLSv1.3` ile istemci, yalnız TLS 1.2 sunan bir sunucuya bağlanamaz: `alert protocol version` (`SSL alert number 70`). **Dikkat:** `s_client -tls1_2` gibi açık seçenek yapılandırmayı geçersiz kılar; yapılandırma yalnızca seçenek verilmediğinde devreye girer. Yapılandırma OpenSSL kullanan uygulamaları etkiler; Nginx/Apache kendi `ssl_protocols` ayarını da taşır.
 
-**4) Onarım ve geri alma:** `ssl_certificate` satırı `web01-fullchain.crt`'ye geri yazılır → `nginx -t` → `reload` → `curl` yeniden `verify ok`. Geri alma adımı bozuk durumun tersidir; config dosyasının yedeğini almak (`cp ... .bak`) daha hızlı dönüş sağlar.
+**RHEL/AlmaLinux'ta** sistem geneli politika `update-crypto-policies` ile yönetilir ve OpenSSL'i de kapsar; elle `system_default_sect` yazmak yerine bunu kullan (**denenmedi**):
+```bash
+update-crypto-policies --show
+sudo update-crypto-policies --set DEFAULT     # varsayılan
+sudo update-crypto-policies --set FIPS        # en sıkı (FIPS onaylı algoritmalarla sınırlar)
+```
+RHEL ailesinde `FUTURE` politikası yoktur (yalnızca Fedora'da). FIPS politikasında SHA-1 imzalı sertifika ve zayıf algoritmalar reddedilebilir; canlıya almadan önce test et.
+
+**DH parametresi (yalnız TLS 1.2 ve altı için).** Nginx'te `ssl_dhparam` yalnızca eski (TLS 1.2 ve öncesi) bağlantılarda kullanılır; TLS 1.3 yerleşik (EC)DHE gruplarını kullanır:
+```bash
+openssl dhparam -out /etc/nginx/dhparam.pem 2048     # 4096 bit üretimi saatler sürebilir; 2048 çoğu ortamda yeter
+# nginx: ssl_dhparam /etc/nginx/dhparam.pem;
+```
 
 ---
 
@@ -217,7 +253,7 @@ openssl s_client -connect localhost:443 -servername localhost -showcerts </dev/n
 3. **Örnek 3:** `curl` `SSL certificate verify ok`, doğru subject/issuer.
 4. **Örnek 4:** HTTP'den indirilen CRL'de `lastUpdate`/`nextUpdate`.
 5. **Örnek 5:** Metadata'dan çıkarılan sertifikanın subject/tarih çıktısı.
-6. **Örnek 6:** `nginx -t` ok ama `curl` error 20 → `s_client` 1 sertifika → fullchain onarımı → 2 sertifika + `verify ok`.
+6. **Örnek 6:** `MinProtocol` ayarıyla istemci yalnız TLS 1.2 sunan sunucuyu reddeder (`alert protocol version`).
 
 ---
 
@@ -228,6 +264,7 @@ openssl s_client -connect localhost:443 -servername localhost -showcerts </dev/n
 - **`nginx -t`'yi zincir doğrulaması sanmak:** Sözdizimi/anahtar kontrolüdür; zincir tamlığı istemci tarafında (`curl`, `s_client -showcerts`) test edilir.
 - **Uygulama deposunu atlamak:** Firefox/Java/Python sistem bundle'ını kullanmaz; "her yere ekledim" değil, "ilgili uygulamanın deposuna ekledim" denmelidir.
 - **Test kökünü günlük makineye eklemek:** Güvenlik kuralı ihlali; kök yalnızca test ortamına eklenir ve işlem sonunda kaldırılır.
+- **Yol, izin ve SELinux'u atlamak:** Nginx/Apache anahtarı ana süreçte root olarak okur, ama içerik yolunun (`/lab/...`) çalışan kullanıcıya okunabilir olması gerekir. RHEL ailesinde standart dışı bir yoldaki sertifika/anahtar SELinux bağlamı yüzünden reddedilebilir (`ausearch -m avc`, `restorecon`). Üretimde anahtarlar `/etc/pki/tls/private` (RHEL) veya `/etc/ssl/private` (Debian) altında tutulur.
 - **SAML imza sertifikasını TLS sertifikasıyla değiştirmek:** Metadata'daki imza sertifikası ani değişirse SP'ler assertion'ları doğrulayamaz; rollover overlap süresi zorunludur.
 
 Linux tarafı bu modülle tamamlanır: güven deposu, TLS binding, CRL dağıtımı ve federation imzası aynı disiplinin parçalarıdır. Modül 16'da (Network — 802.1X/EAP-TLS, VPN, Cihaz Sertifikaları, NDES/SCEP, EST) sertifikalar ağ erişim kontrolüne girer: makineler ve kullanıcılar ağa sertifika ile bağlanır.

@@ -1,5 +1,30 @@
 # Modül 01: Anahtar Çifti ve Sertifika Kavramı
 
+## Giriş
+
+Bu modül setin temelidir: bir sertifikanın arkasındaki **anahtar çifti**, **dijital imza** ve **X.509 sertifikası** mantığını sıfırdan kurar. Sonraki her modül, burada anlatılan kavramlar üzerine oturur.
+
+**Ne zaman bu modüle gelirsin:**
+- Sertifika, CA, zincir gibi kelimeleri ilk kez duyuyorsan,
+- Bir sertifikanın içinde hangi alanın ne işe yaradığını (SAN, Issuer, Validity, Basic Constraints) öğrenmek istiyorsan,
+- Kendi test anahtarını ve self-signed sertifikanı üretip incelemek istiyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Private key / Public key** | Aynı anahtar çiftinin iki yarısı. Private key gizli kalır ve imzalar, public key herkese verilir ve imzayı doğrular |
+| **Dijital imza** | Verinin özetinin private key ile imzalanması; değişmediğini ve kimden geldiğini kanıtlar |
+| **Hash (özet)** | Veriden üretilen sabit uzunluklu parmak izi (ör. SHA-256) |
+| **X.509 sertifikası** | Bir public key'i bir kimliğe (örn. `web01.lab.local`) bağlayan ve bir CA tarafından imzalanan belge |
+| **CA (Certificate Authority)** | Sertifikayı imzalayan ve güvenilen kuruluş |
+| **SAN** | Sertifikanın hangi ad(lar) için geçerli olduğunu listeleyen alan; modern istemciler adı buradan doğrular |
+| **Self-signed** | Kendi private key'iyle kendini imzalayan sertifika; kimsenin onayı yoktur |
+
+**Önkoşul:** Yok. Temel Linux komut satırı aşinalığı yeter.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -199,7 +224,7 @@ openssl req -new -x509 -sha256 \
 
 ### Örnek 5: Sertifika Alanlarını ve Anahtar Eşleşmesini İncele
 
-Önce `Basic Constraints` değerinin doğru uygulandığını kontrol et (beklenen: tek satır ve `CA:FALSE`; `CA:TRUE` görünürse uzantı uygulanmamış demektir — aşağıdaki vaka bu tuzağı ele alır):
+Önce `Basic Constraints` değerinin doğru uygulandığını kontrol et (beklenen: tek satır ve `CA:FALSE`; `CA:TRUE` görünürse uzantı uygulanmamış demektir):
 ```bash
 openssl x509 -in test.crt -text -noout | grep -A1 "Basic Constraints"
 ```
@@ -221,38 +246,6 @@ openssl x509 -in test.crt -pubkey -noout | openssl dgst -sha256
 ```
 
 **Beklenen (Örnek 5):** `X509v3 Basic Constraints: critical` satırının altında `CA:FALSE` görünür. İki SHA-256 komutu **birebir aynı** özeti basar; bu, "sertifika bu anahtara ait" kanıtıdır ve Modül 03/05/07'de tekrar kullanılan temel kontroltür.
-
----
-
-## Vaka (boz-onar): `CA:TRUE` Tuzağı
-
-Bu vakada sertifika **kasıtlı bozulmuş** olarak gösterilir; belirti → teşhis → onar zinciri okunur. Bu senaryo, Modül 09'daki teşhis ağacının ilk tuğlasıdır.
-
-**1) Bozuk durum — uzantılar hiç belirtilmeden self-signed sertifika üretilir:**
-```bash
-openssl req -new -x509 -sha256 -key test.key -out kirli.crt -days 365 \
-  -subj "/C=TR/O=PKI Lab/CN=web01.lab.local"
-```
-
-**2) Belirti — ne oldu? Önce kendin tahmin et, sonra bak:**
-```bash
-openssl x509 -in kirli.crt -text -noout | grep -A1 "Basic Constraints"
-```
-OpenSSL 3.x'te `req -x509` varsayılan olarak `CA:TRUE` ekler (`DOĞRULANMALI` — sürüme göre çıktıda `CA:TRUE` veya uzantının hiç olmadığı görülebilir; ikisi de bu vakanın konusu).
-
-**3) Teşhis — neden tehlikeli?**
-`CA:TRUE` olan bir sertifika, teknik olarak başka sertifikalar imzalayabilen bir "CA" demektir. Sunucu sertifikasında bu değer kalırsa:
-- Sertifikayı ele geçiren biri onunla alt sertifikalar imzalamayı deneyebilir,
-- Bazı istemci/zincir doğrulama yolları beklenmedik davranır.
-Sertifikada `CA:FALSE` zorunluluğunun gerekçesi burada görünür.
-
-**4) Onar — doğru komut ve farkın kanıtı:**
-Örnek 4'teki `-addext`'li komut (`test.crt` üzerine yazar) yeniden uygulanmış kabul edilir; iki dosya yan yana karşılaştırılır:
-```bash
-openssl x509 -in kirli.crt -noout -text | grep -A1 "Basic Constraints"
-openssl x509 -in test.crt  -noout -text | grep -A1 "Basic Constraints"
-```
-`kirli.crt` geçici bir örnek dosyasıdır; doğru olan `test.crt`'dir.
 
 ---
 

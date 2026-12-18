@@ -1,5 +1,28 @@
 # Modül 08: İzleme, Güvenlik ve Savunma
 
+## Giriş
+
+CA ve sertifikaların **izlenmesini ve güvenliğini** anlatır: süre dolmasını önceden yakalamak, `certutil`'in saldırganlarca kötüye kullanımını tespit etmek ve AD CS'teki yaygın yanlış yapılandırmaları (ESC) denetlemek.
+
+**Ne zaman bu modüle gelirsin:**
+- Sertifika veya CRL süresinin dolmasından kesinti yaşamak istemiyorsan,
+- AD CS'in güvenliğini denetliyorsan,
+- SIEM'e hangi sertifika olaylarını göndereceğini belirliyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **LOLBin** | Sistemde zaten var olan ve saldırganların kötüye kullandığı araç (örn. `certutil.exe` ile dosya indirme) |
+| **ESC1/4/6/8** | AD CS'te kimlik taklidine yol açan yaygın yanlış yapılandırma sınıfları |
+| **`AuditFilter`** | CA'nın hangi olayları denetim günlüğüne yazacağını belirleyen ayar |
+| **SIEM** | Olay günlüklerini toplayan ve analiz eden merkezi sistem |
+| **CRL süre izleme** | Sertifika sağlam olsa bile CRL süresi dolarsa doğrulama bozulur; ikisi ayrı izlenir |
+
+**Önkoşul:** Modül 05 ve 06.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -17,6 +40,8 @@ Bu modülün sonunda:
 ### 1. İki Katmanlı İzleme: Sertifika + CRL
 Sertifikaların son kullanma tarihini izlemek tek başına yeterli değildir. Bir CA'nın yayımladığı **CRL dosyasının süresi (`NextUpdate`)** dolarsa, yaprak sertifikanın süresi bitmemiş olsa bile istemciler iptal kontrolü yapamadığı için bağlantı kesilir.
 
+Bu modüldeki komutlar ilkeyi gösterir. Üretimde tek tek betik yerine mevcut izleme sistemine (Zabbix, Nagios `check_ssl_cert`, PRTG, Prometheus `blackbox`/`ssl_exporter`) süre ve CRL `NextUpdate` kontrolü eklenir; uyarı eşiği otomasyon takvimiyle (Modül 18) uyumlu seçilir.
+
 ### 2. `certutil.exe` Neden LOLBin Olarak Kullanılır?
 `certutil.exe` Microsoft imzalı yerleşik bir sistem aracıdır. Saldırganlar ek araç indirmeden şu amaçlarla kötüye kullanır:
 - `-urlcache` veya `-verifyctl` ile uzaktan zararlı dosya indirmek,
@@ -30,6 +55,8 @@ Sertifikaların son kullanma tarihini izlemek tek başına yeterli değildir. Bi
 | **ESC4** | Düşük yetkili kullanıcıların şablon üzerinde `Write` / `WriteDacl` yetkisi olması | Saldırgan şablon ayarlarını değiştirip ESC1'e çevirebilir |
 | **ESC6** | CA genelinde `EDITF_ATTRIBUTESUBJECTALTNAME2` bayrağının açık olması | Herhangi bir şablondan talep gönderilirken rastgele SAN enjekte edilebilir |
 | **ESC8** | HTTP üzerinden AD CS Web Enrollment (`/certsrv`) veya EPA'sız HTTPS açık olması | NTLM Relay ile DC/sunucu kimliği CA'ya aktarılıp sertifika alınabilir |
+
+> **Kapsam notu:** Tablo özettir; ESC2, ESC3, ESC5, ESC7, ESC9/10 (zayıf eşleme, Modül 13'teki KB5014754 ile ilişkili), ESC11 (RPC enrollment'ta şifreleme zorunluluğu kapalı) gibi başka sınıflar da vardır. AD CS'i toplu denetlemek için savunma amaçlı Locksmith (PowerShell Gallery) veya PSPKIAudit gibi araçlar kullanılır; bu modüldeki kontroller yalnızca başlangıç noktasıdır.
 
 ---
 
@@ -46,7 +73,7 @@ Get-ChildItem Cert:\LocalMachine\My |
   Select-Object Subject, Thumbprint, NotAfter
 ```
 
-**Uzak TLS portunu OpenSSL ile kontrol et (30 gün = `2592000` saniye; izleme betiklerinde çıkış kodu `0` = sorun yok, `1` = yakında doluyor/dolmuş):**
+**Uzak TLS portunu OpenSSL ile kontrol et (30 gün = `2592000` saniye; izleme betiklerinde çıkış kodu `0` = sorun yok, `1` = yakında doluyor/dolmuş **veya** bağlantı/okuma hatası; ikisi ayırt edilemez, bu yüzden üretim betiğinde önce sertifikanın alınıp alınmadığını ayrıca denetle, bkz. Modül 24):**
 ```bash
 openssl s_client -connect app01.lab.local:443 -servername app01.lab.local </dev/null 2>/dev/null | \
   openssl x509 -noout -enddate -checkend 2592000
@@ -127,39 +154,11 @@ Restart-Service certsvc
 
 ---
 
-## Vaka (boz-onar): AuditFilter Açık, auditpol Kapalı — 4886/4887 Gelmiyor
-
-**1) Bozuk durum — Örnek 4'ün yalnızca yarısı uygulanır:** `SUBCA01` üzerinde `certutil -setreg CA\AuditFilter 127` çalıştırılır ve servis yeniden başlatılır; ancak Windows `Certification Services` denetim ilkesi (`auditpol`) açılmaz.
-
-**2) Belirti — Olay günlüğü boş kalır:** Test istemciden bir sertifika talebi gönderilip onaylanır, fakat CA'nın Security günlüğünde Event ID `4886` (talep alındı) ve `4887` (sertifika verildi) kayıtları oluşmaz.
-
-> **Tahmin et:** `AuditFilter 127` açıkken olaylar neden yazılmıyor? Cevabını önce kendin yaz, sonra teşhis adımıyla karşılaştır.
-
-**Beklenen:** AD CS denetimi iki anahtarlı bir kapıdır; kayıt defteri ayarı tek başına olay üretmez.
-
-**3) Teşhis — Denetim ilkesi sorgulanır:**
-```cmd
-auditpol /get /subcategory:"{0CCE9221-69AE-11D9-BED3-505054503030}"
-```
-Çıktıda `No Auditing` görünür; Windows tarafı kapalıdır.
-
-**4) Onar — İlke açılır ve servis yeniden başlatılır:**
-```cmd
-auditpol /set /subcategory:"{0CCE9221-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable
-```
-```powershell
-Restart-Service certsvc
-```
-Yeni bir talep/onay sonrası `4886` ve `4887` olayları akmaya başlar. Geri alma: `/success:disable /failure:disable` ile ilke kapatılır; ancak izleme için bu ilke zorunludur.
-
----
-
 ## Beklenen çıktı (toplu özet)
 
 1. **`openssl x509 -checkend 2592000` (`Örnek 1`)**: Sertifika 30 günden uzun süre geçerliyse çıkış kodu `0` (`Certificate will not expire`), 30 gün içindeyse çıkış kodu `1` (`Certificate will expire`) olur.
 2. **`certutil -getreg policy\EditFlags` (`Örnek 3`)**: Güvenli bir CA'da `EDITF_ATTRIBUTESUBJECTALTNAME2` ifadesinin **bulunmaması** (veya başında `-` ile devre dışı olması) gerekir.
 3. **`AuditFilter 127` sonrası (`Örnek 4`)**: Güvenlik günlüğünde sertifika talebi/onayı sırasında Event ID `4886` (talep alındı) ve `4887` (sertifika verildi) kayıtları oluşmaya başlar.
-4. **Vaka (AuditFilter/auditpol)**: Tek başına `AuditFilter` olay üretmez → `auditpol /get` ile `No Auditing` tespiti → ikisi birlikte açılınca `4886/4887` akar.
 
 ---
 

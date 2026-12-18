@@ -1,5 +1,29 @@
 # Modül 02: Dosya Formatları ve Dönüşümler
 
+## Giriş
+
+Sertifika ve anahtar dosyaları farklı araçlara farklı **formatlarda** gerekir. Bu modül, dosya uzantısı ile gerçek biçim arasındaki farkı ve formatlar arası dönüşümü anlatır. "Bu dosyayı şu sunucu açmıyor" sorunlarının çoğu burada çözülür.
+
+**Ne zaman bu modüle gelirsin:**
+- Bir `.cer`, `.pfx` veya `.pem` dosyasının ne olduğunu anlamak istiyorsan,
+- Linux'tan Windows'a (veya tersine) sertifika taşıyorsan,
+- Bir cihaz veya Java uygulaması "bu formatı bilmiyorum" diyorsa.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **PEM** | Metin (Base64) biçim; `-----BEGIN ...-----` ile başlar. Linux ve OpenSSL'in standardı |
+| **DER** | İkili (binary) biçim; okunabilir metin değil. Windows `.cer` dışa aktarmalarında sık görülür |
+| **PKCS#12 / PFX** | Parola korumalı konteyner; private key + sertifika (+ zincir) tek dosyada |
+| **PKCS#7 / P7B** | Sertifika zinciri paketi; **private key içermez** |
+| **JKS** | Java'nın kendi anahtar deposu; OpenSSL okuyamaz, `keytool` ile dönüştürülür |
+| **Uzantı ≠ format** | `.crt` ve `.cer` PEM de olabilir DER de; içeriğe bakılır, uzantıya değil |
+
+**Önkoşul:** Modül 01.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -100,6 +124,8 @@ openssl pkcs12 -export \
 
 > **OpenSSL 3.x vs Windows Notu (man openssl-pkcs12 ile doğrulandı):** OpenSSL 3.x varsayılan olarak PFX dosyalarını AES-256-CBC + PBKDF2 (PBES2) ile şifreler. Windows Server 2022 bunu doğrudan açar; ancak eski Windows Server sürümlerinde (güncellenmemiş 2016/2019) veya eski cihazlarda içe aktarma sırasında **"girilen parola yanlış"** hatası alınabilir. Böyle bir hedef sistem için `-legacy` bayrağı eklenir (`openssl pkcs12 -export -legacy ...`). Bu bayrak, PFX'i **üreten** OpenSSL 3.x tarafında `legacy` provider'ın yüklü olmasını gerektirir; hedef Windows sisteminde OpenSSL yoktur ve böyle bir gereksinimi olmaz. Not: OpenSSL 3.x ile eski (legacy) algoritmalarla üretilmiş bir PFX'i **okurken** de aynı bayrak gerekir (`openssl pkcs12 -legacy -in eski.pfx ...`).
 
+> **Doğrulama ve alternatif:** OpenSSL 3.5.5'te varsayılan PFX `MAC: sha256` ve `PBES2, PBKDF2, AES-256-CBC` ile üretilir (denendi). `-legacy` yerine algoritmaları açıkça seçmek (`-certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1`) legacy provider'ı yüklemeyi gerektirmez. İkisi de güvenliği düşürür; yalnızca hedef sistem yeni şifrelemeyi okuyamıyorsa kullanılır, kalıcı çözüm hedefi güncellemektir.
+
 Üretilen PFX'in içindeki sertifika ve öznitelikleri (private key basmadan) incele:
 ```bash
 openssl pkcs12 -in test.pfx -info -nokeys
@@ -155,35 +181,25 @@ keytool -list -keystore test.jks -storetype JKS
 
 > **Not:** JKS Java'ya özgüdür ve farklı keystore tipleri birbiriyle uyumlu değildir. JDK 9+ varsayılan keystore tipi **PKCS12**'dir (`keystore.type=pkcs12`); yeni projede hedef uygulama açıkça JKS istemiyorsa PKCS#12 tercih edilir — bu durumda dönüşüm gerekmez, PFX doğrudan kullanılır.
 
----
+### Örnek 8: Private Key Biçimi — PKCS#1 ve PKCS#8
 
-## Vaka (boz-onar): DER `.cer` Dosyası PEM Sanılır
+Aynı RSA anahtarı iki farklı PEM başlığıyla görünebilir; başlık biçimi bildirir:
 
-Bu vakada Windows'tan dışa aktarılan ikili bir `.cer` dosyasının PEM sanılıp açılamaması okunur; belirti → teşhis → onar zinciri, Modül 09'un format/zincir kontrollerinin ilk provasıdır.
+| Başlık | Biçim |
+| :--- | :--- |
+| `-----BEGIN RSA PRIVATE KEY-----` | Eski PKCS#1 (yalnız RSA) |
+| `-----BEGIN PRIVATE KEY-----` | PKCS#8 (tüm anahtar tipleri; modern OpenSSL'in varsayılanı) |
+| `-----BEGIN ENCRYPTED PRIVATE KEY-----` | Parola korumalı PKCS#8 |
 
-**1) Bozuk durum — DER içerik `.cer` uzantısıyla gelir:**
-Örnek 2'de üretilen `test.der` dosyası `export.cer` olarak yeniden adlandırılmış kabul edilir (içerik DER, uzantı `.cer`).
-
-**2) Belirti — PEM varsayılanıyla açılmaya çalışılır:**
 ```bash
-openssl x509 -in export.cer -noout -subject
+openssl genrsa -traditional -out trad.key 2048                          # PKCS#1 üret (eski biçim)
+openssl pkcs8 -topk8 -inform PEM -outform PEM -in trad.key -out p8.key -nocrypt   # PKCS#1 -> PKCS#8
+openssl rsa -in p8.key -traditional -out back.key                      # PKCS#8 -> PKCS#1
+openssl pkcs8 -topk8 -in trad.key -out p8enc.key -v2 aes-256-cbc       # parola korumalı PKCS#8 (parola sorar)
+head -n 1 trad.key p8.key back.key p8enc.key
 ```
-> **Tahmin et:** Komut hangi hatayı basar? Uzantı `.cer` olduğu halde neden okunmaz?
 
-**Beklenen:** `unable to load certificate` / `Expecting: TRUSTED CERTIFICATE` benzeri hata — OpenSSL varsayılan olarak PEM bekler, içerik DER'dir.
-
-**3) Teşhis — uzantıya değil içeriğe bak:**
-```bash
-head -n 1 export.cer
-```
-PEM ise `-----BEGIN CERTIFICATE-----` görünür; DER ise okunabilir metin yoktur (ikili). Bu, Örnek 1'deki başlık kontrolünün aynısıdır.
-
-**4) Onar — `-inform DER` ile oku ve PEM'e çevir:**
-```bash
-openssl x509 -in export.cer -inform DER -noout -subject -issuer -dates
-openssl x509 -in export.cer -inform DER -outform PEM -out export.pem
-```
-**Beklenen:** Subject/issuer/tarihler okunur; `export.pem` `-----BEGIN CERTIFICATE-----` ile başlar. Ders: formatı uzantı değil içerik belirler (Kavram tablosu).
+Eski bir cihaz veya yazılım "bu anahtarı okuyamıyorum" diyorsa çoğu zaman başlık biçimidir. **Beklenen (denendi):** başlıklar sırayla `RSA PRIVATE KEY`, `PRIVATE KEY`, `RSA PRIVATE KEY`, `ENCRYPTED PRIVATE KEY`. `-nocrypt` anahtarı **parolasız** yazar; üretimde parolalı biçimi kullan.
 
 ---
 
@@ -195,13 +211,13 @@ openssl x509 -in export.cer -inform DER -outform PEM -out export.pem
 4. **PFX'ten çıkarma ve eşleşme (`Örnek 5`)**: `extracted.key` ve `extracted.crt` için alınan SHA-256 public key özetleri birebir aynıdır.
 5. **PKCS#7 (`Örnek 6`)**: `test-from-p7b.pem` içinde `subject=...` ve `issuer=...` açıklama satırlarının ardından `-----BEGIN CERTIFICATE-----` bloğu yer alır.
 6. **PKCS#12 -> JKS (`Örnek 7`)**: `Entry for alias web01-lab successfully imported.`; `keytool -list` çıktısında `Keystore type: JKS` ve `PrivateKeyEntry`.
-7. **Vaka (DER `.cer`)**: PEM varsayılanıyla `unable to load certificate` → içerik DER tespiti → `-inform DER` ile okuma + PEM dönüşümü.
+7. **Private key biçimi (`Örnek 8`)**: PKCS#1 `RSA PRIVATE KEY` ile PKCS#8 `PRIVATE KEY` başlıkları arasında dönüşüm; parolalı hâli `ENCRYPTED PRIVATE KEY`.
 
 ---
 
 ## Sık hatalar
 
-- **Uzantıya göre format varsaymak:** `.cer` uzantılı dosyayı körü körüne `openssl x509 -in dosya.cer` ile açmaya çalışmak; dosya DER ise `unable to load certificate` / `Expecting: TRUSTED CERTIFICATE` hatası verir. Çözüm: İlk 2 satıra bakıp DER ise `-inform DER` eklemek.
+- **Uzantıya göre format varsaymak:** `.cer` uzantılı DER dosyayı PEM bekleyen bir araca (Nginx, Apache, eski OpenSSL, `-inform PEM`) vermek okuma hatası üretir. OpenSSL 3.x formatı çoğu komutta kendisi algıladığı için hata yalnızca başka araçta çıkabilir. Çözüm: ilk satıra bakıp DER ise `-inform DER` ile PEM'e çevirmek.
 - **PFX içine ara CA (Intermediate) sertifikasını eklemeyi unutmak:** İleride 2 katmanlı CA kullandığında `openssl pkcs12 -export` komutuna `-certfile chain.crt` eklemezsen istemciler zinciri tamamlayamayabilir.
 - **Windows <-> Linux satır sonu (CRLF) bozulması:** PEM dosyalarını Windows Not Defteri veya yanlış FTP moduyla taşırken fazladan boşluk/karakter eklenmesi OpenSSL veya Nginx'te `PEM routines:no start line` hatasına yol açar.
 - **OpenSSL 3.x PFX şifreleme uyumsuzluğu:** Güncellenmemiş Windows Server 2016/2019 veya eski appliance'larda AES256-SHA256 PFX reddedilir; hedef sistemin desteklediği şifreleme profiline göre üretmek gerekir.

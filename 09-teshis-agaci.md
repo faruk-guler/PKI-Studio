@@ -1,12 +1,34 @@
 # Modül 09: Teşhis Ağacı — Belirtiden Nedene
 
+## Giriş
+
+Bu modül setin **teşhis omurgasıdır**: bir TLS veya sertifika hatasında önce hata mesajına bakıp onu beş sınıftan birine yerleştirir, sonra nedeni bulur. Değişiklik yapmadan önce kanıt toplamayı öğretir.
+
+**Ne zaman bu modüle gelirsin:**
+- Bir sertifika hatası aldın ve nereden başlayacağını bilmiyorsan,
+- Hata mesajını (tarayıcı, OpenSSL veya Windows) anlamak istiyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Beş arıza sınıfı** | Süre, SAN/isim, zincir/güven, iptal/CRL, anahtar eşleşmesi/binding |
+| **`s_client`** | OpenSSL'in uzak sunucuyla TLS bağlantısı kurup sertifikayı gösteren aracı |
+| **`ERR_CERT_*`** | Tarayıcıların sertifika hata kodları |
+| **`CRYPT_E_*` / `CERT_E_*`** | Windows'un sertifika doğrulama hata kodları |
+| **Kanıt toplama** | Değişiklik yapmadan önce hatayı gösteren çıktıları kaydetme |
+
+**Önkoşul:** Modül 01–05 önerilir; herhangi bir sertifika hatasıyla da doğrudan gelinebilir.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
 - Bir TLS/sertifika hatasının **değişiklik yapmadan önce** kanıt toplanarak (`s_client`, `certutil -dump`, tarayıcı hata kodu) analizini,
 - Hataların beş arıza sınıfına ayrılmasını: **süre**, **SAN/isim**, **zincir/güven**, **iptal/CRL**, **anahtar eşleşmesi/binding**,
 - OpenSSL, Windows (`CRYPT_E_*`, `CERT_E_*`) ve tarayıcı (`ERR_CERT_*`) hata metinlerinin aynı teşhis ağacında eşleştirilmesini,
-- Altı klasik arıza vakasında belirtiden nedeni bulma ve onarımı doğrulama zincirini
+- Beş arıza sınıfının (A–E) her birinde belirtiden nedeni bulma ve çözümü doğrulama zincirini
 
 öğrenmiş olacaksın. Bu modül setin teşhis omurgasıdır: buradaki ağaç, Modül 01'deki `CA:TRUE` tuzağından Modül 07'deki LDAPS seçim sorununa kadar set boyunca görülen hataları tek bir zihinsel modelde birleştirir.
 
@@ -51,7 +73,7 @@ Belirti: TLS hatasi / "guvenilir degil" / servis baglanamiyor
          Hayir -> SINIF E  (SHA-256 eslesmez / HasPrivateKey=False / error 183)
 ```
 
-> **Altın kural:** Önce kanıt, sonra değişiklik. Hata metnini birebir kaydet; "güvenilir değil" deyip sertifikayı rastgele yenilemek teşhis değil, tahmindir. Yenileme yalnızca A ve B sınıflarında (süre/isim) doğrudan çözümdür; C, D ve E sınıflarında yeni sertifika almak sorunu **çözmez**.
+> **Altın kural:** Önce kanıt, sonra değişiklik. Hata metnini birebir kaydet; "güvenilir değil" deyip sertifikayı rastgele yenilemek teşhis değil, tahmindir. Yenileme yalnızca A ve B sınıflarında (süre/isim) doğrudan çözümdür; C ve E sınıflarında yeni sertifika almak sorunu **çözmez**. D sınıfında iki durum vardır: CRL/OCSP erişimi bozuksa yeni sertifika çözmez, erişim onarılır; sertifika gerçekten iptal edilmişse çözüm iptal nedenini giderip **yeni anahtarla** yeni sertifika almaktır (Örnek 5).
 
 ### 3. Hata Metni → Sınıf Eşleme Tablosu
 
@@ -62,8 +84,8 @@ Aynı arıza, farklı platformlarda farklı metinlerle görünür. Ezberlenecek 
 | **A — Süre** | `error 10 ... certificate has expired` | `CERT_E_EXPIRED (0x800B0101)` | `ERR_CERT_DATE_INVALID` | — |
 | **B — SAN** | `error 62 ... hostname mismatch` | `CERT_E_CN_NO_MATCH (0x800B010F)` | `ERR_CERT_COMMON_NAME_INVALID` | — |
 | **C — Zincir** | `error 20 ... unable to get local issuer certificate` (ara CA eksik), `error 19 ... self signed certificate in certificate chain` (root güvenilmiyor) | `CERT_E_UNTRUSTEDROOT (0x800B0109)`, `CERT_E_CHAINING (0x800B010A)` | `ERR_CERT_AUTHORITY_INVALID` | Nginx: istemci tarafında zincir hatası |
-| **D — İptal/CRL** | `error 23 ... certificate revoked`; CRL süresi: `openssl crl -nextupdate` | `CRYPT_E_REVOKED (0x80092010)`, `CRYPT_E_REVOCATION_OFFLINE (0x80092013)` | `ERR_CERT_REVOKED` | LDAPS: `Event ID 1220 / 36870` (CRL erişilemez) |
-| **E — Key/binding** | `key values mismatch` (Nginx başlangıç hatası); SHA-256 özetleri farklı | `HasPrivateKey = False`; IIS `error 183`; LDAPS `Event ID 36870` | — | Schannel: `The certificate does not have a private key` |
+| **D — İptal/CRL** | `error 23 ... certificate revoked`; CRL süresi: `openssl crl -nextupdate` | `CRYPT_E_REVOKED (0x80092010)`, `CRYPT_E_REVOCATION_OFFLINE (0x80092013)` | `ERR_CERT_REVOKED` | Windows: CAPI2 Operational günlüğü (varsayılan kapalıdır; açılınca revocation offline kayıtları görünür) |
+| **E — Key/binding** | `key values mismatch` (Nginx başlangıç hatası); SHA-256 özetleri farklı | `HasPrivateKey = False`; IIS `error 183`; LDAPS: Directory Service `1220`, Schannel `36870` | — | Schannel: `The certificate does not have a private key` |
 
 *(Hata numaraları OpenSSL 3.x ve Windows Server 2019/2022 içindir; örnek metinlerdir, farklı sürümlerde değişebilir.)*
 
@@ -71,7 +93,7 @@ Aynı arıza, farklı platformlarda farklı metinlerle görünür. Ezberlenecek 
 
 ## Çözümlü örnekler
 
-Örnekler `/lab/pki/09-teshis/` dizini ve Modül 04'ün CA dosyalarına **referans** varsayımıyla yazılmıştır; komutlar referans niteliğindedir. Vakalarda CA'nın kendisi bozulmaz; yalnızca üretilen kopyalar üzerinden ilerlenir.
+Örnekler `/lab/pki/09-teshis/` dizini ve Modül 04'ün CA dosyalarına **referans** varsayımıyla yazılmıştır; komutlar referans niteliğindedir. Hiçbir örnek CA'yı veya sertifikaları bozmaz; mevcut sağlam dosyalar üzerinde zamanı ileri alarak (`-attime`), yanlış ad vererek veya bir parametreyi eksik bırakarak hata **görüntülenir**.
 
 ### Örnek 1: Kanıt Toplama Kiti ve Sağlam Zemin
 
@@ -85,7 +107,7 @@ openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt \
 
 **Beklenen (Örnek 1):** `../04-ca/inter-ca/certs/app01.crt: OK`. Bu satır düşüyorsa Modül 04 örneklerine dönülür; teşhis sağlam zemin ister.
 
-Canlı bir servisten kanıt toplama kiti (her vakada ilk bakılacak komut):
+Canlı bir servisten kanıt toplama kiti (her teşhiste ilk bakılacak komut):
 ```bash
 openssl s_client -connect app01.lab.local:443 -servername app01.lab.local -showcerts </dev/null 2>/dev/null | \
   openssl x509 -noout -subject -issuer -dates -ext subjectAltName
@@ -94,146 +116,103 @@ openssl s_client -connect app01.lab.local:443 -servername app01.lab.local -showc
 
 ### Örnek 2: Sınıf A — Süresi Dolmuş Sertifika
 
-**1) Bozuk durum — geçmiş tarihli bir sertifika imzalanır** (`openssl ca` tarih biçimi `YYYYMMDDHHMMSSZ`):
+Sağlam bir sertifikanın süresi dolmuş gibi **nasıl göründüğünü** görmek için doğrulamayı gelecekte bir tarihte yap (`-attime`, epoch saniyesi). Hiçbir dosya değişmez; yalnızca doğrulamanın "şimdi" kabul ettiği zaman kayar:
 ```bash
-openssl ca -config ../04-ca/inter-ca/openssl-inter.cnf \
-  -extensions server_cert -notext -md sha256 \
-  -startdate 20200101000000Z -enddate 20210101000000Z \
-  -in ../03-csr/app01.csr -out expired.crt
+T=$(( $(date +%s) + 400*86400 ))          # 400 gün sonrası
+openssl verify -attime $T -CAfile ../04-ca/root-ca/certs/root-ca.crt \
+  -untrusted ../04-ca/inter-ca/certs/inter-ca.crt ../04-ca/inter-ca/certs/app01.crt
 ```
+> **Tahmin et:** Sertifika 365 gün geçerliyse 400 gün sonra ne olur?
 
-**2) Belirti — önce tahmin et, sonra beklenen çıktıyla karşılaştır:**
+**Beklenen (Örnek 2, denendi):** `error 10 at 0 depth lookup: certificate has expired`. Gerçekte bu hata iki nedenden gelir: sertifika gerçekten dolmuştur **veya istemcinin saati yanlıştır** (NTP kayması).
+
+**Teşhis (ağacın 2. dalı):** Tarihleri oku ve istemcideki saatle karşılaştır:
 ```bash
-openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt \
-  -untrusted ../04-ca/inter-ca/certs/inter-ca.crt expired.crt
+openssl x509 -in ../04-ca/inter-ca/certs/app01.crt -noout -dates
+date -u
 ```
-
-**Beklenen (Örnek 2):** `error 10 at 0 depth lookup: certificate has expired`.
-
-**3) Teşhis:** Ağacın 2. dalı. İki olası neden vardır: sertifika gerçekten dolmuştur **veya istemcinin saati yanlıştır** (NTP kayması). Ayrım: `openssl x509 -in expired.crt -noout -dates` ile tarihleri oku ve istemcide `date` komutuna bak. Sertifika tarihleri doğruysa suçlu saatidir; Windows'ta aynı hata `CERT_E_EXPIRED`, tarayıcıda `ERR_CERT_DATE_INVALID` olarak görünür.
-
-**4) Onar — geçerli tarihlerle yeniden imzalanır ve kanıtlanır:**
-```bash
-openssl ca -config ../04-ca/inter-ca/openssl-inter.cnf \
-  -extensions server_cert -days 365 -notext -md sha256 \
-  -in ../03-csr/app01.csr -out app01-taze.crt
-openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt \
-  -untrusted ../04-ca/inter-ca/certs/inter-ca.crt app01-taze.crt
-```
-
-**Beklenen:** `app01-taze.crt: OK`.
+Sertifika tarihleri doğruysa suçlu saattir; Windows'ta aynı kontrol `w32tm /query /status`. Sertifika gerçekten dolmuşsa çözüm **yenilemedir**: aynı CSR ile (veya yeni anahtarla) yeniden imzalatılır (Modül 04 Örnek 8, Modül 13).
 
 ### Örnek 3: Sınıf B — SAN Uyuşmazlığı
 
-**1) Bozuk durum — doğru sertifikaya yanlış adla bağlanılır:** Sertifika sağlamdır; hata, istemcinin kullandığı addadır. `app01-taze.crt` SAN listesinde `portal2.lab.local` **yoktur**:
+Sertifikanın kendisi sağlamdır; sorun, bağlanılan adın SAN listesinde olmamasıdır. Sertifikada olmayan bir adla doğrula:
 ```bash
 openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt \
   -untrusted ../04-ca/inter-ca/certs/inter-ca.crt \
-  -verify_hostname portal2.lab.local app01-taze.crt
+  -verify_hostname portal2.lab.local ../04-ca/inter-ca/certs/app01.crt
+openssl x509 -in ../04-ca/inter-ca/certs/app01.crt -noout -ext subjectAltName
 ```
 
-**2) Belirti:** `error 62 at 0 depth lookup: hostname mismatch` (`-verify_hostname` OpenSSL 1.1.1+ `verify` parametresidir — 1.1.1 man sayfasında doğrulandı; 1.0.x'te bulunmaz).
+**Beklenen (Örnek 3, denendi):** `error 62 at 0 depth lookup: hostname mismatch` (`-verify_hostname` OpenSSL 1.1.1+ `verify` parametresidir). SAN çıktısında `portal2.lab.local` yoktur; `app01.lab.local`, `app01`, `portal.lab.local` ve IP vardır.
 
-**3) Teşhis:** Ağacın 3. dalı. SAN'ı oku ve bağlanılan adla karşılaştır:
-```bash
-openssl x509 -in app01-taze.crt -noout -ext subjectAltName
-```
-Gerçek hayatta bu hata, servise kısa ad yerine FQDN ile (veya tersi) bağlanınca, ya da yük dengeleyici arkasındaki ad sertifikaya yazılmayınca çıkar. Tarayıcıdaki karşılığı `ERR_CERT_COMMON_NAME_INVALID`'dır — adında "COMMON_NAME" geçse de modern istemciler **SAN'a** bakar; CN'nin doğru olması kurtarmaz.
+**Teşhis (ağacın 3. dalı):** SAN'ı oku ve bağlanılan adla karşılaştır. Gerçek hayatta bu hata, servise kısa ad yerine FQDN ile (veya tersi) bağlanınca ya da yük dengeleyici arkasındaki ad sertifikaya yazılmayınca çıkar. Tarayıcıdaki karşılığı `ERR_CERT_COMMON_NAME_INVALID`'dır; adında "COMMON_NAME" geçse de modern istemciler **SAN'a** bakar, CN'nin doğru olması kurtarmaz.
 
-**4) Onar:** İki seçenek: istemci SAN'da yazan adla bağlanır **veya** Modül 03'teki gibi eksik adlar SAN'a eklenip CSR yeniden imzalatılır. Doğrulama:
-```bash
-openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt \
-  -untrusted ../04-ca/inter-ca/certs/inter-ca.crt \
-  -verify_hostname app01.lab.local app01-taze.crt
-```
-
-**Beklenen:** `app01-taze.crt: OK`.
+**Çözüm:** İstemci SAN'da yazan adla bağlanır **veya** eksik adlar SAN'a eklenip CSR yeniden imzalatılır (Modül 03). Doğru adla doğrulama `OK` verir (`-verify_hostname app01.lab.local`).
 
 ### Örnek 4: Sınıf C — Eksik Ara CA ve Güvenilmez Root
 
-**1) Bozuk durum — ara CA denklem dışı bırakılır:** Yalnızca Root'a güvenilip Intermediate verilmediğinde "istemci ara CA'yı bulamıyor" durumu oluşur:
+Yalnızca Root'a güvenip ara CA'yı vermediğinde istemci ara CA'yı bulamaz. Ara CA'yı **vermeden** ve **vererek** doğrula:
 ```bash
-openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt app01-taze.crt
+openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt ../04-ca/inter-ca/certs/app01.crt
+openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt \
+  -untrusted ../04-ca/inter-ca/certs/inter-ca.crt ../04-ca/inter-ca/certs/app01.crt
 ```
 
-**2) Belirti:** `error 20 at 0 depth lookup: unable to get local issuer certificate`.
+**Beklenen (Örnek 4, denendi):** İlk komut `error 20 at 0 depth lookup: unable to get local issuer certificate`; ikincisi `OK`.
 
-**3) Teşhis:** Ağacın 4. dalı. `error 20` iki farklı kökten gelebilir ve ayrım **sunucunun gönderdiği zincire** bakılarak yapılır:
+**Teşhis (ağacın 4. dalı):** `error 20` iki farklı kökten gelebilir; ayrım **sunucunun gönderdiği zincire** bakılarak yapılır:
 - Sunucu yalnızca leaf gönderiyorsa (`s_client -showcerts` çıktısında tek sertifika) → **sunucu tarafında fullchain eksiktir** (Modül 04: `cat app01.crt inter-ca.crt > fullchain`; sıra Leaf → Intermediate).
 - Sunucu zinciri tam gönderiyor ama istemcide Root yoksa → **güven deposu eksiktir**; Windows'ta Root CA `Root`, ara CA `CA` deposunda olmalıdır (Modül 05). Kurumsal dağıtım GPO iledir; test VM'de `certutil -addstore` kullanılır, üretim makinesine test CA eklenmez.
 
-**4) Onar — ara CA `-untrusted` ile geri verilir:**
-```bash
-openssl verify -CAfile ../04-ca/root-ca/certs/root-ca.crt \
-  -untrusted ../04-ca/inter-ca/certs/inter-ca.crt app01-taze.crt
-```
-
-**Beklenen:** `app01-taze.crt: OK`. Windows karşılığı: `certutil -verify -urlfetch app01.crt` çıktısında Leaf → Intermediate → Root adımlarının üçü de listelenir.
+**Çözüm:** Sunucuya fullchain bağla veya istemciye eksik kökü/ara CA'yı güvendir. Windows karşılığı: `certutil -verify -urlfetch app01.crt` çıktısında Leaf → Intermediate → Root adımlarının üçü de listelenir.
 
 ### Örnek 5: Sınıf D — İptal Edilmiş Sertifika ve Bayat CRL
 
-**1) Bozuk durum — yeni bir kopya imzalanır ve iptal edilir** (Modül 04 Örnek 7 akışının tekrarı):
-```bash
-openssl ca -config ../04-ca/inter-ca/openssl-inter.cnf \
-  -extensions server_cert -days 365 -notext -md sha256 \
-  -in ../03-csr/app01.csr -out revoke-test.crt
-openssl ca -config ../04-ca/inter-ca/openssl-inter.cnf \
-  -revoke revoke-test.crt -crl_reason keyCompromise
-openssl ca -config ../04-ca/inter-ca/openssl-inter.cnf -gencrl \
-  -out ../04-ca/inter-ca/crl/inter-ca.crl
-```
-
-**2) Belirti:**
+İki farklı durum, iki farklı hata. Önce CRL kontrolüyle doğrula:
 ```bash
 openssl verify -crl_check -CAfile ../04-ca/root-ca/certs/root-ca.crt \
   -untrusted ../04-ca/inter-ca/certs/inter-ca.crt \
-  -CRLfile ../04-ca/inter-ca/crl/inter-ca.crl revoke-test.crt
+  -CRLfile ../04-ca/inter-ca/crl/inter-ca.crl ../04-ca/inter-ca/certs/app01.crt
 ```
-
-**Beklenen (Örnek 5):** `error 23 at 0 depth lookup: certificate revoked`.
-
-**3) Teşhis:** Ağacın 5. dalı, iki alt durum:
-- **Sertifika gerçekten iptal edilmiş** (`error 23`, `CRYPT_E_REVOKED`): Bu bir arıza değil, güvenlik kontrolünün **doğru çalışmasıdır**. Onarım sertifikayı "düzeltmek" değil, iptal nedenini (burada `keyCompromise`) ortadan kaldırıp **yeni anahtarla** yeni sertifika almaktır.
-- **CRL'e erişilemiyor veya CRL bayat** (`CRYPT_E_REVOCATION_OFFLINE`, LDAPS `Event ID 1220`): Yaprak sertifika sağlam olsa bile istemci iptal kontrolü yapamadığı için bağlantıyı keser. Kontrol:
+Bu komutu Modül 04 Örnek 7'de **iptal ettiğin** sertifikaya uygularsan `error 23 at 0 depth lookup: certificate revoked` alırsın (denendi). Aynı CRL'in süresi dolmuş gibi göründüğü durumu görmek için doğrulamayı ileri bir tarihte yap:
 ```bash
+T=$(( $(date +%s) + 40*86400 ))           # CRL 30 gün geçerliyse süresi dolmuş olur
+openssl verify -crl_check -attime $T -CAfile ../04-ca/root-ca/certs/root-ca.crt \
+  -untrusted ../04-ca/inter-ca/certs/inter-ca.crt \
+  -CRLfile ../04-ca/inter-ca/crl/inter-ca.crl ../04-ca/inter-ca/certs/app01.crt
 openssl crl -in ../04-ca/inter-ca/crl/inter-ca.crl -noout -lastupdate -nextupdate
 ```
-`NextUpdate` geçmişteyse CA yeni CRL yayınlamamış demektir (Modül 08'deki izleme konusu). Windows istemcide güncel CRL indiği halde eski hata sürüyorsa önbellek temizlenir: `certutil -urlcache * delete`.
+**Beklenen (Örnek 5, denendi):** `error 12 at 0 depth lookup: CRL has expired`. `nextUpdate` geçmişteyse CA yeni CRL yayınlamamış demektir.
 
-**4) Onar:** Yeni anahtar + CSR + imza (Modül 04 Örnek 8) ve `-gencrl` ile taze CRL. Doğrulama: yeni sertifika için `-crl_check` çıktısı `OK` olmalıdır.
+**Teşhis (ağacın 5. dalı), iki alt durum:**
+- **Sertifika gerçekten iptal edilmiş** (`error 23`, Windows'ta `CRYPT_E_REVOKED`): Bu bir arıza değil, güvenlik kontrolünün **doğru çalışmasıdır**. Çözüm sertifikayı "düzeltmek" değil, iptal nedenini ortadan kaldırıp **yeni anahtarla** yeni sertifika almaktır.
+- **CRL'e erişilemiyor veya CRL bayat** (`CRYPT_E_REVOCATION_OFFLINE`; CAPI2 günlüğünde revocation offline kaydı): Yaprak sağlam olsa bile istemci iptal kontrolü yapamadığı için bağlantıyı keser. `NextUpdate` geçmişteyse CA yeni CRL yayınlamalıdır (Modül 08 izleme). Windows istemcide güncel CRL indiği halde eski hata sürüyorsa önbellek temizlenir: `certutil -urlcache * delete`.
+
+**Çözüm:** Yeni anahtar + CSR + imza (Modül 04 Örnek 8) ve `-gencrl` ile taze CRL. Yeni sertifika için `-crl_check` `OK` vermelidir.
 
 ### Örnek 6: Sınıf E — Anahtar Eşleşmiyor
 
-**1) Bozuk durum — sertifika yabancı bir anahtarla eşleştirilir:**
+Bir sertifikanın hangi private key'e ait olduğu, public key özetlerinin karşılaştırılmasıyla kanıtlanır. Önce **doğru** anahtarla, sonra başka bir anahtarla karşılaştır:
 ```bash
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out yanlis.key
-chmod 600 yanlis.key
-openssl pkey -in yanlis.key -pubout | openssl dgst -sha256
-openssl x509 -in app01-taze.crt -pubkey -noout | openssl dgst -sha256
+openssl x509 -in ../04-ca/inter-ca/certs/app01.crt -pubkey -noout | openssl dgst -sha256
+openssl pkey -in ../03-csr/app01.key -pubout | openssl dgst -sha256         # doğru anahtar
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out baska.key
+openssl pkey -in baska.key -pubout | openssl dgst -sha256                  # herhangi başka anahtar
 ```
+**Beklenen (Örnek 6):** İlk iki özet **birebir aynı**, üçüncüsü farklıdır. Farklı çıkan ikiliyle servis başlatılırsa Nginx `SSL_CTX_use_PrivateKey_file ... key values mismatch` verir ve TLS el sıkışması düşer. Bu iki satır, Modül 01'den beri kullandığın "sertifika bu anahtara ait" kanıtıdır.
 
-**2) Belirti:** İki SHA-256 özeti **farklıdır**. Bu sertifika bu anahtarla kullanılamaz: Nginx bu ikiliyle başlatılırsa `SSL_CTX_use_PrivateKey_file ... key values mismatch` hatası verir; TLS el sıkışması düşer.
-
-**3) Teşhis:** Ağacın 6. dalı. Windows'taki üç görünümü:
+**Teşhis (ağacın 6. dalı):** Windows'taki üç görünümü:
 - `HasPrivateKey = False` → sertifika key'siz yüklenmiştir; CSR aynı makinede üretildiyse `certutil -repairstore My <THUMBPRINT>` (Modül 05).
 - LDAPS'te doğru sertifika dururken yanlış olan sunuluyordur → `My` deposunda birden fazla `ServerAuth` sertifikası vardır; seçim öngörülemez. Kesin çözüm `NTDS\Personal` deposudur (Modül 07).
 - IIS'te `error 183` → binding'de eski HTTP.SYS kaydı duruyordur; önce `netsh http delete sslcert`, sonra `AddSslCertificate` (Modül 07).
-
-**4) Onar — doğru anahtarla eşleşme kanıtlanır:**
-```bash
-openssl pkey -in ../03-csr/app01.key -pubout | openssl dgst -sha256
-openssl x509 -in app01-taze.crt -pubkey -noout | openssl dgst -sha256
-```
-
-**Beklenen (Örnek 6):** İki özet **birebir aynıdır**. Bu iki satır, Modül 01'den beri kullandığın "sertifika bu anahtara ait" kanıtının ta kendisidir.
 
 ### Örnek 7: Windows Tarafında Aynı Ağaç
 
 Modül 04/05 dosyalarının test makinesinde olduğu varsayımıyla teşhis kitinin Windows karşılığı:
 
 ```cmd
-certutil -dump C:\lab\pki\09-teshis\app01-taze.crt
-certutil -verify -urlfetch C:\lab\pki\09-teshis\app01-taze.crt
+certutil -dump C:\lab\pki\09-teshis\app01.crt
+certutil -verify -urlfetch C:\lab\pki\09-teshis\app01.crt
 ```
 
 - `-dump` → kontroller 1, 2 (tarih, SAN) ve sertifikanın kendisi.
@@ -247,11 +226,11 @@ certutil -verify -urlfetch C:\lab\pki\09-teshis\app01-taze.crt
 ## Beklenen çıktı (toplu özet)
 
 1. **Örnek 1 (sağlam zemin):** `app01.crt: OK`.
-2. **Örnek 2 (Sınıf A):** `error 10 at 0 depth lookup: certificate has expired`; onarım sonrası `app01-taze.crt: OK`.
-3. **Örnek 3 (Sınıf B):** `-verify_hostname portal2.lab.local` → `error 62 ... hostname mismatch`; doğru adla `OK`.
+2. **Örnek 2 (Sınıf A):** `-attime` ile ileri tarihte `error 10 at 0 depth lookup: certificate has expired`; tarihler ve istemci saati karşılaştırılır.
+3. **Örnek 3 (Sınıf B):** `-verify_hostname portal2.lab.local` → `error 62 ... hostname mismatch`; SAN listesinde olmayan ad; doğru adla `OK`.
 4. **Örnek 4 (Sınıf C):** `-untrusted` olmadan → `error 20 ... unable to get local issuer certificate`; ara CA eklenince `OK`.
-5. **Örnek 5 (Sınıf D):** `-crl_check` → `error 23 ... certificate revoked`; `index.txt`'de `revoke-test.crt` kaydı `R` olur.
-6. **Örnek 6 (Sınıf E):** Yabancı anahtarla SHA-256 özetleri farklı, doğru anahtarla birebir aynı.
+5. **Örnek 5 (Sınıf D):** İptal edilmiş sertifikada `error 23 ... certificate revoked`; ileri tarihte `error 12 ... CRL has expired`; `nextUpdate` kontrolü.
+6. **Örnek 6 (Sınıf E):** Doğru anahtarla SHA-256 özetleri birebir aynı, başka anahtarla farklı.
 
 ---
 

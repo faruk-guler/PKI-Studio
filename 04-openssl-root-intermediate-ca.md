@@ -1,5 +1,30 @@
 # Modül 04: OpenSSL ile Root + Intermediate CA
 
+## Giriş
+
+Kendi **özel CA'nı** OpenSSL ile kurmayı anlatır: çevrimdışı bir Root CA, onun imzaladığı Intermediate CA ve onun imzaladığı sunucu sertifikaları. Sonraki modüllerde bu CA bir girdi olarak yeniden kullanılır.
+
+**Ne zaman bu modüle gelirsin:**
+- İç ağında kendi CA'nı kurmak istiyorsan,
+- Neden "Root + Intermediate" ayrımı yapıldığını öğrenmek istiyorsan,
+- Bir sunucu için sertifika imzalayıp zinciri doğrulamak istiyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **Root CA** | Zincirin en tepesi; güvenin kaynağı. Mümkünse çevrimdışı tutulur |
+| **Intermediate CA** | Root tarafından imzalanan ve günlük sertifika basan ara CA |
+| **`pathlen`** | Bir CA'nın altında kaç CA katmanı daha olabileceğini sınırlayan değer |
+| **`fullchain`** | Sunucunun istemciye sunduğu sertifika + ara CA dosyası |
+| **CRL** | İptal edilen sertifikaların listesi |
+| **`copy_extensions`** | CSR'daki SAN'ın imzalı sertifikaya taşınmasını sağlayan CA ayarı |
+| **`openssl ca`** | OpenSSL'in CA olarak imzalama ve iptal komutu; `index.txt` ve `serial` dosyalarıyla çalışır |
+
+**Önkoşul:** Modül 01–03.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -21,7 +46,7 @@ Root CA anahtarı tüm PKI güveninin temelidir. Doğrudan son sunuculara sertif
 
 ### `pathlen` Kısıtı Nedir?
 Bir CA sertifikasındaki `Basic Constraints` alanında `pathlen` değeri, o CA'nın altında kaç katman daha CA olabileceğini sınırlar:
-- Root CA'da `CA:TRUE` (veya 2 katmanlı tasarımda `CA:TRUE, pathlen:1`) bulunur.
+- Root CA'da `CA:TRUE` bulunur (bu modülün config'inde pathlen yoktur). İstenirse 2 katmanlı tasarımı kilitlemek için `CA:TRUE, pathlen:1` yazılabilir.
 - Intermediate CA'da `CA:TRUE, pathlen:0` konur. Böylece Intermediate CA yalnızca son sunucu/kullanıcı sertifikası (`CA:FALSE`) basabilir; kendisi yeni bir alt CA imzalayamaz.
 
 ---
@@ -275,28 +300,39 @@ cat inter-ca/certs/app01.crt inter-ca/certs/inter-ca.crt > inter-ca/certs/app01-
 
 *(Not: `unique_subject = no` olduğu için aynı Subject ile ikinci kayıt `index.txt`'ye sorunsuz eklenir; yeni sertifika farklı bir seri numarası alır. İptal edilen eski sertifikanın kaydı `index.txt` içinde `R` olarak görünmeye devam eder — bu, iptal geçmişinin doğru davranışıdır.)*
 
----
+### Örnek 9: Ek Profiller — İstemci, OCSP İmzalama ve CDP/AIA
 
-## Vaka (boz-onar): `copy_extensions` Unutulur, SAN Kaybolur
+Örnek 4'teki `openssl-inter.cnf` sunucu profilini içerir. Başka sertifika türleri için aynı anahtarlar `[server_cert]` benzeri ek bölümler olarak eklenir (`openssl ca -extensions ...` ile seçilir). Aşağıda hızlı deneme için `-extfile` ile verilen üç profil var:
 
-Bu vakada CSR'daki SAN listesinin imzalı sertifikaya taşınmaması okunur; belirti → teşhis → onar zinciri Modül 09 B sınıfı (ad eşleşmesi) arızasının CA tarafıdır.
+```ini
+# client.ext — kullanıcı/cihaz kimlik doğrulama (mTLS, e-posta)
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=clientAuth,emailProtection
 
-**1) Bozuk durum — `openssl-inter.cnf` içinde `copy_extensions = copy` satırı kaldırılır:**
-`[CA_default]` bölümünden `copy_extensions = copy` silinmiş kabul edilir; Örnek 6'daki imzalama komutu aynı CSR ile farklı bir çıktı dosyasına (`app01-san-siz.crt`) yeniden çalıştırılır.
+# ocsp.ext — OCSP yanıtlayıcı imzalama sertifikası (Modül 11)
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=critical,OCSPSigning
 
-**2) Belirti — imzalı sertifikada SAN yok:**
-```bash
-openssl x509 -in inter-ca/certs/app01-san-siz.crt -noout -text | grep -A 3 "Subject Alternative Name"
+# cdp.ext — sunucu sertifikasına iptal listesi ve CA adresi yazmak
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:app01.lab.local
+crlDistributionPoints=URI:http://pki.lab.local/crl/inter-ca.crl
+authorityInfoAccess=caIssuers;URI:http://pki.lab.local/inter-ca.crt,OCSP;URI:http://ocsp.lab.local
 ```
-> **Tahmin et:** CSR'da SAN vardı; imzalı sertifikada neden görünmüyor?
+```bash
+openssl x509 -req -in c.csr -CA inter-ca.crt -CAkey inter-ca.key -CAcreateserial -days 30 -extfile client.ext -out c.crt
+openssl x509 -in c.crt -noout -ext extendedKeyUsage
+openssl x509 -in w.crt -noout -ext crlDistributionPoints,authorityInfoAccess
+openssl verify -CAfile inter-ca.crt -purpose sslclient c.crt     # OK
+openssl verify -CAfile inter-ca.crt -purpose sslserver c.crt     # error 26: unsuitable certificate purpose
+```
+**Beklenen (denendi, tek kademeli test CA'sıyla):** İstemci sertifikasında `TLS Web Client Authentication, E-mail Protection`, OCSP sertifikasında `OCSP Signing` (critical), CDP/AIA sertifikada `CRL Distribution Points` ve `Authority Information Access` olarak görünür. İstemci sertifikası `sslclient` amacıyla `OK`, `sslserver` amacıyla `error 26` verir; EKU'nun gerçekten işlediğinin kanıtı budur. CDP/AIA adresleri istemcilerin iptal ve ara CA sorgusunu nereden yapacağını söyler (Modül 05/06/10). Sertifikaya `nsCertType` / `nsComment` yazmak gerekmez; bunlar eski Netscape uzantılarıdır ve günümüzde işlevsizdir.
 
-**Beklenen:** `grep` hiçbir satır döndürmez — sertifikada SAN uzantısı yoktur. Oysa CSR'da vardı (`openssl req -in ../03-csr/app01.csr -noout -text | grep DNS`).
-
-**3) Teşhis — CA varsayılanı CSR uzantılarını siler:**
-`openssl ca`, `copy_extensions` ayarı yoksa CSR'daki uzantıları sertifikaya kopyalamaz; yalnızca config'in `[server_cert]` bölümündeki uzantılar uygulanır. SAN `[server_cert]` içinde tanımlı olmadığı için kaybolur.
-
-**4) Onar — `copy_extensions = copy` geri eklenir ve yeniden imzalanır:**
-Config'e satır geri konur → Örnek 6 komutu yeniden çalıştırılır → `openssl x509 ... | grep -A 3 "Subject Alternative Name"` bu kez `DNS:app01.lab.local, DNS:app01, DNS:portal.lab.local, IP Address:192.0.2.10` listesini gösterir. Geri alma, config'in yedeğinden tek satır dönüşüdür.
+**OpenSSL'in yapılandırma dosyası nerede?** Dosya belirtmediğinde OpenSSL varsayılanını kullanır; yeri `openssl version -d` (`OPENSSLDIR`) ile görülür. Bu setteki komutlar `-config` ile kendi dosyalarını verdiği için sistem dosyasına bağımlı değildir.
 
 ---
 
@@ -314,7 +350,7 @@ Config'e satır geri konur → Örnek 6 komutu yeniden çalıştırılır → `o
    *(Not: `-crl_check_all` yerine `-crl_check` kullanıldı; `-crl_check_all` Root CA için de ayrı bir CRL ister.)*
 4. **`index.txt` içeriği**: İptal sonrası satırın başı `V` (Valid) yerine `R` (Revoked) olarak güncellenir ve iptal tarihi eklenir.
 5. **Yeniden imzalama (`Örnek 8`)**: Yeni `app01.crt` için `openssl verify` çıktısı `inter-ca/certs/app01.crt: OK` olur; `index.txt` artık biri `R` (eski) biri `V` (yeni) iki `app01` kaydı içerir.
-6. **Vaka (`copy_extensions`)**: SAN'sız imzalı sertifika (grep boş) → CSR'da SAN var → config'e `copy_extensions = copy` → yeniden imzada SAN listesi geri gelir.
+6. **Örnek 9:** (Denendi) `client.ext`, `ocsp.ext`, `cdp.ext` ile istemci/OCSP/CDP-AIA'lı sertifikalar; `sslclient` amacı `OK`, `sslserver` amacı `error 26`.
 
 ---
 

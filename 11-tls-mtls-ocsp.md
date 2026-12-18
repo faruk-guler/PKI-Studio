@@ -1,5 +1,29 @@
 # Modül 11: TLS 1.2/1.3, mTLS ve OCSP
 
+## Giriş
+
+TLS bağlantısının **nasıl kurulduğunu**, karşılıklı sertifika doğrulamasını (mTLS) ve iptal durumunun canlı sorgulanmasını (OCSP) anlatır; ayrıca load balancer ve proxy'lerin TLS'i nerede sonlandırdığını.
+
+**Ne zaman bu modüle gelirsin:**
+- TLS 1.2 ve 1.3 farkını `s_client` çıktısında görmek istiyorsan,
+- İstemci sertifikası isteyen bir hizmet kuracaksan,
+- Load balancer arkasında sertifikanın nerede durması gerektiğini bilmek istiyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **El sıkışma (handshake)** | İstemci ve sunucunun TLS'te sürüm, algoritma ve anahtar üzerinde anlaşma adımları |
+| **Cipher suite** | Bağlantıda kullanılan şifreleme algoritma takımı |
+| **mTLS** | Sunucunun yanında istemcinin de sertifikayla doğrulandığı TLS |
+| **OCSP** | Sertifikanın iptal durumunu canlı soran protokol; CRL'e alternatif |
+| **OCSP stapling / must-staple** | Sunucunun OCSP yanıtını kendisinin ekleyip sunması / bunu zorunlu kılan sertifika uzantısı |
+| **Offload / re-encrypt / passthrough** | TLS'in load balancer'da sonlandığı, yeniden şifrelendiği veya olduğu gibi geçirildiği modlar |
+
+**Önkoşul:** Modül 01–04.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -62,6 +86,8 @@ CRL (Modül 04) bir **liste**dir; istemci indirir, listeyi arar. OCSP (RFC 6960)
 - **Must-staple (RFC 7633):** Sertifikaya `TLS Feature: status_request` uzantısı konur; istemci, stapled yanıt yoksa bağlantıyı **reddeder**. Soft-fail (yanıt alınamazsa devam et) davranışını kapatmanın tek yolu budur.
 - `good` yanıtı yalnızca **iptal edilmediğini** söyler; süre ve SAN kontrolü istemcinin kendi işidir (Modül 09'un beş kontrolü birbirinin yerine geçmez).
 
+> **Public tarafta OCSP artık geri çekiliyor (doğrulanmalı):** Let's Encrypt 2025'te OCSP hizmetini sonlandırıp yalnızca CRL'e geçti ve CA/Browser Forum kurallarında sunucu sertifikaları için OCSP zorunlu olmaktan çıktı; tarayıcılar kendi iptal listelerini (ör. Chrome CRLSet, Firefox CRLite) kullanıyor. Bu yüzden public sertifikalarda stapling/must-staple'a güvenmeyin, güncel durumu CA'nızın duyurularından kontrol edin. Özel PKI'da (AD CS, NPS, OpenSSL CA) CRL ve OCSP bu modüldeki gibi geçerlidir.
+
 ### 4. TLS Nerede Sonlanır? Offload, Re-encrypt, Passthrough ve Inspection
 
 Sertifika illa uygulama sunucusunda durmaz; mimariye göre TLS farklı noktalarda sonlanır ve her modun sertifika yükü farklıdır:
@@ -74,7 +100,7 @@ Sertifika illa uygulama sunucusunda durmaz; mimariye göre TLS farklı noktalard
 | **TLS inspection** | Kurumsal middlebox'ta çözülür, yeniden şifrelenir | Middlebox her site için dinamik sertifika üretir; istemcilerde **internal CA kökü** şart | Kurumsal proxy/firewall zinciri |
 
 - **Offload**'da private key LB'ye taşınır: anahtar yönetimi ve denetim yükü LB'ye geçer; backend trafiği düz metin olduğu için LB→backend segmenti ayrıca korunmalıdır (aynı ağ segmenti veya re-encrypt).
-- **Re-encrypt**'te backend sertifikası çoğunlukla **internal CA**'dan gelir (Modül 04/10); LB'nin backend'i doğrulayabilmesi için bu köke güvenmesi ve backend sertifikasının SAN'ının LB'nin bağlandığı adla eşleşmesi gerekir — "backend'de sertifika hatası" vakalarının kökü genellikle buradadır (Modül 09 B/C sınıfları).
+- **Re-encrypt**'te backend sertifikası çoğunlukla **internal CA**'dan gelir (Modül 04/10); LB'nin backend'i doğrulayabilmesi için bu köke güvenmesi ve backend sertifikasının SAN'ının LB'nin bağlandığı adla eşleşmesi gerekir — "backend'de sertifika hatası" sorunlarının kökü genellikle buradadır (Modül 09 B/C sınıfları).
 - **mTLS + LB:** İstemci sertifikası offload noktasında sonlanır; backend istemci kimliğini ancak LB'nin aktardığı başlıklardan öğrenir. Gerçek uçtan uca mTLS gerekiyorsa re-encrypt veya passthrough seçilir (Kavram §2 akışı ancak o zaman korunur).
 - **TLS inspection** kurumsal internal CA kökünün tüm istemcilere dağıtılmasını zorunlu kılar (Modül 15 güven deposu); kökü olmayan istemci her sitede zincir hatası görür. Inspection ayrıca certificate pinning ve CT beklentileriyle çakışabilir; public sertifikalardaki EKU/kısıt değişiklikleri inspection zincirinde farklı görünür (Modül 10).
 
@@ -258,37 +284,6 @@ openssl s_client -connect host:443 -servername host -status </dev/null
 ```
 Stapling yapılandırılmış gerçek bir sunucuda (ör. Nginx `ssl_stapling on;`) `-status` çıktısında `OCSP Response Status: successful` ve stapled yanıt görülür. Must-staple uzantısı taşıyan sertifikada stapled yanıt yoksa istemci bağlantıyı reddeder (Kavram §3).
 
-### Örnek 5: Vaka (boz-onar) — TLS Sürüm Uyuşmazlığı
-
-**1) Bozuk durum — sunucu yalnızca TLS 1.3'e sabitlenir:**
-```bash
-openssl s_server -accept 4433 -cert test.crt -key test.key -tls1_3 -www &
-```
-
-**2) Belirti — TLS 1.2 istemcisi bağlanmayı dener:**
-```bash
-openssl s_client -connect localhost:4433 -tls1_2 </dev/null
-```
-Önce tahmin et: hangi hatayı bekliyorsun?
-
-**Beklenen (Örnek 5):** El sıkışması düşer; `tlsv1 alert protocol version` benzeri alert (örnek alert metni sürüme göre değişir). Sertifika, SAN veya anahtarla ilgili hiçbir şey yanlış değildir; sorun **protokol sürümü müzakeresidir**.
-
-**3) Teşhis:** Aynı sunucuya `-tls1_3` ile bağlan:
-```bash
-openssl s_client -connect localhost:4433 -tls1_3 </dev/null 2>/dev/null | grep "Protocol"
-```
-`Protocol : TLSv1.3` dönüyorsa teşhis kesinleşir: sunucu 1.3-only, istemci 1.2 istiyor. Modül 09 ağacında bu, beş sertifika kontrolünden **önce** gelen protokol katmanı hatasıdır.
-
-**4) Onar ve geri alma:** Sürüm iki tarafta uzlaştırılır (istemci 1.3'e alınır veya sunucudaki `-tls1_3` kısıtı kaldırılır). Üretimde "yalnızca TLS 1.3" kararı, tüm istemcilerin desteği doğrulanmadan verilmez; geri alma adımı sunucuyu kısıtsız yeniden başlatmaktır:
-```bash
-kill %1
-openssl s_server -accept 4433 -cert test.crt -key test.key -www &
-openssl s_client -connect localhost:4433 -tls1_2 </dev/null 2>/dev/null | grep "Protocol"
-kill %1
-```
-
-**Beklenen:** `Protocol : TLSv1.2` — bağlantı yeniden kurulur.
-
 ---
 
 ## Beklenen çıktı (toplu özet)
@@ -296,7 +291,6 @@ kill %1
 1. **Örnek 2:** TLS 1.2'de dört parçalı cipher adı (`ECDHE-RSA-...`), TLS 1.3'te iki parçalı (`TLS_AES_256_GCM_SHA384`); self-signed için `Verify return code: 18`.
 2. **Örnek 3:** İstemci sertifikasız mTLS bağlantısı alert ile düşer; `-cert client.crt -key client.key` ile `Verify return code: 0 (ok)`.
 3. **Örnek 4:** OCSP sorgusu önce `server.crt: good`, iptalden sonra `server.crt: revoked`.
-4. **Örnek 5:** 1.3-only sunucuya 1.2 istemci alert alır; 1.3 istemci bağlanır; kısıt kaldırılınca 1.2 yeniden çalışır.
 
 ---
 

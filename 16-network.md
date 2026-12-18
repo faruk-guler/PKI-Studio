@@ -1,13 +1,36 @@
 # Modül 16: Network — 802.1X/EAP-TLS, VPN, Cihaz Sertifikaları, NDES/SCEP, EST
 
+## Giriş
+
+Ağ erişiminde **sertifikaların kullanımını** anlatır: 802.1X ile kablolu/kablosuz kimlik doğrulama, VPN ve cihazların otomatik sertifika alması.
+
+**Ne zaman bu modüle gelirsin:**
+- EAP-TLS ile cihaz kimlik doğrulaması kuracaksan,
+- RADIUS/NPS veya VPN'de sertifika modu kullanacaksan,
+- Cihazlara sertifikayı otomatik dağıtmak istiyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **802.1X / EAP-TLS** | Ağa girişte sertifikayla kimlik doğrulama |
+| **RADIUS / NPS / FreeRADIUS** | Doğrulamayı yapan sunucu (Windows NPS veya Linux FreeRADIUS) |
+| **`eapol_test`** | EAP-TLS'i RADIUS sunucuya karşı deneyen test aracı |
+| **SCEP / NDES** | Cihazların sertifika alması için eski ve yaygın protokol; Windows tarafı NDES |
+| **EST** | SCEP'in modern alternatifi |
+| **Sertifika modu (VPN)** | Parola yerine sertifikayla bağlanma |
+
+**Önkoşul:** Modül 04 ve 06.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
 - 802.1X/EAP-TLS akışını ve makine/kullanıcı kimliği ayrımını,
 - NPS ve FreeRADIUS'un EAP-TLS yapılandırmasını ve `eapol_test` ile doğrulamasını,
 - OpenVPN/strongSwan sertifika modu config'lerinin okunmasını ve doğrulanmasını,
-- Cihaz enrollment protokollerinin (SCEP/NDES, EST, ACME) karşılaştırmasını ve NDES ucu doğrulamasını,
-- Yanlış CA güveniyle EAP-TLS arızasının teşhis ve onarımını
+- Cihaz enrollment protokollerinin (SCEP/NDES, EST, ACME) karşılaştırmasını ve NDES ucu doğrulamasını
 
 öğrenmiş olacaksın.
 
@@ -82,6 +105,7 @@ openssl ca -config /lab/pki/04-ca/inter-ca/openssl-inter.cnf \
   -extensions server_cert -days 365 -notext -md sha256 -batch \
   -in radius01.csr -out radius01.crt
 cat radius01.crt inter-ca.crt > radius01-fullchain.crt
+cat root-ca.crt inter-ca.crt > ca-chain.crt   # sunucu tarafı güven dosyası: kök + intermediate
 ```
 
 İstemci sertifikası (`clientAuth` — profil extfile ile):
@@ -130,9 +154,11 @@ command -v radiusd || sudo apt-get install -y freeradius   # Debian: /etc/freera
 tls-config tls-common {
     private_key_file = /lab/pki/16-network/radius01.key
     certificate_file = /lab/pki/16-network/radius01-fullchain.crt
-    ca_file          = /lab/pki/16-network/root-ca.crt
+    ca_file          = /lab/pki/16-network/ca-chain.crt
 }
 ```
+> **Neden `ca-chain.crt`:** İstemci sertifikasını Intermediate imzaladı ve istemci yalnızca kendi yaprağını gönderir. Doğrulayan taraf (RADIUS/VPN sunucusu) güven dosyasında yalnız kök tutarsa zinciri kuramaz ve `error 20` alır (Modül 09 C sınıfı). İstemci ise sunucunun gönderdiği fullchain sayesinde yalnızca köke ihtiyaç duyar.
+
 `clients.conf` içinde test istemcisi:
 ```text
 client localhost {
@@ -167,7 +193,7 @@ eapol_test -c eapol_test.conf -s testing123 -a 127.0.0.1
 
 Sunucu tarafı (VPN01):
 ```text
-ca   /lab/pki/16-network/root-ca.crt
+ca   /lab/pki/16-network/ca-chain.crt
 cert /lab/pki/16-network/radius01-fullchain.crt   # ayrı VPN sertifikası önerilir
 key  /lab/pki/16-network/radius01.key
 remote-cert-tls client
@@ -191,7 +217,7 @@ openssl x509 -in radius01.crt -noout -ext extendedKeyUsage   # serverAuth
 
 ### Örnek 5: NDES/SCEP Ucu ve EST Karşılaştırması (SUBCA01)
 
-`SUBCA01`'de NDES rolü (AD CS'in kendi enrollment servisi olduğu için issuing CA üzerinde kabul edilebilir; ayrık sunucu da olur):
+NDES rolü: üretimde CA'dan **ayrı bir sunucuya** kurulması önerilir (Intune SCEP senaryosunda CA ile aynı sunucuya kurulamaz); örnekte sadelik için `SUBCA01` varsayılır. NDES ayrıca özel bir servis hesabı ve SCEP şablon eşlemesi ister, ucu HTTPS arkasına alınır:
 ```powershell
 Install-WindowsFeature ADCS-Device-Enrollment -IncludeManagementTools
 ```
@@ -205,27 +231,6 @@ Invoke-WebRequest "http://subca01.lab.local/certsrv/mscep/mscep.dll?op=GetCACert
 
 EST tarafı: RFC 7030 uçları (`/est/ca`, `/est/simpleenroll`) step-ca gibi sunucularda bulunur — Modül 17/18'de ele alınır. Yeni cihaz projelerinde SCEP yerine EST/ACME tercih gerekçesi Kavram §4 tablosunda karşılaştırılabilir.
 
-### Örnek 6: Vaka (boz-onar) — Yanlış CA Güveni
-
-**1) Bozuk durum — `ca_file` yanlış köke çevrilir:** FreeRADIUS `tls-config` içinde `ca_file` satırı, zincire ait olmayan bir kökle değiştirilir (ör. Modül 11 mini CA'sının `ca.crt` dosyası: `/lab/pki/11-tls/ca/ca.crt`). `radiusd -X` yeniden başlatılır.
-
-**2) Belirti:**
-```bash
-eapol_test -c eapol_test.conf -s testing123 -a 127.0.0.1
-```
-
-> **Tahmin et:** EAP-TLS el sıkışması hangi aşamada düşer? `radiusd -X` logunda hangi TLS alert'i görünür?
-
-**Beklenen (Örnek 6):** `eapol_test` `FAILURE`; debug logunda istemci sertifikasının doğrulanamadığına dair `unknown CA` / certificate verify failed satırı. Sunucu, istemci sertifikasını yanlış kökle doğrulamaya çalışmaktadır.
-
-**3) Teşhis:** `ca_file`'ın gerçekten istemci sertifikasının issuer zincirine ait olduğu kontrol edilir:
-```bash
-openssl verify -CAfile /lab/pki/11-tls/ca/ca.crt -untrusted inter-ca.crt client01.crt
-```
-`error 20` → yanlış kök kanıtı.
-
-**4) Onarım ve geri alma:** `ca_file` `/lab/pki/16-network/root-ca.crt`'ye geri yazılır → `radiusd -X` yeniden başlatılır → `eapol_test` `SUCCESS`. Geri alma, config'in yedeğinden tek satır dönüşüdür (Örnek 3 öncesi `cp eap eap.bak` önerilir).
-
 ---
 
 ## Beklenen çıktı (toplu özet)
@@ -235,7 +240,6 @@ openssl verify -CAfile /lab/pki/11-tls/ca/ca.crt -untrusted inter-ca.crt client0
 3. **Örnek 3:** `eapol_test` `SUCCESS` + `radiusd -X` `Login OK`.
 4. **Örnek 4:** `client01.crt: OK` + EKU satırları.
 5. **Örnek 5:** SCEP `GetCACert` → `200`.
-6. **Örnek 6:** FAILURE → `unknown CA` teşhisi → SUCCESS.
 
 ---
 
@@ -243,7 +247,7 @@ openssl verify -CAfile /lab/pki/11-tls/ca/ca.crt -untrusted inter-ca.crt client0
 
 - **RADIUS sunucu sertifikasında ad eşleşmemesi:** İstemci `radius01.lab.local`'a bağlanırken sertifika CN/SAN'ı farklıysa EAP-TLS düşer (B sınıfı); NPS'te politika sertifikası elle seçilir, yanlış seçim sessiz kalabilir.
 - **İstemci sertifikasında serverAuth EKU:** 802.1X istemcisi `clientAuth` taşımalıdır; Modül 11'deki EKU kuralının ağ karşılığı.
-- **Intermediate'i RADIUS'a vermemek:** `certificate_file` fullchain olmalı; leaf-only config istemcide error 20 üretir (Modül 15 Örnek 6 ile aynı kök neden).
+- **Intermediate'i RADIUS'a vermemek:** `certificate_file` fullchain olmalı; leaf-only config istemcide error 20 üretir (Modül 15 eksik zincir notuyla aynı kök neden).
 - **Zayıf AD eşlemesi:** UPN/SAN eşlemesi KB5014754 strong kurallarına uymuyorsa NPS reddeder; registry workaround'u 9 Eylül 2025'ten beri desteklenmez (Modül 13).
 - **NDES challenge'ı süresiz bırakmak:** Tek kullanımlık/süreli challenge politikası kurulmazsa SCEP ucu yetkisiz issuance'a açılır.
 - **VPN sertifikasını yenilemeden tüneli sürdürmek:** Süre bitince IKE SA düşer; envanter + uyarı (Modül 18) VPN için de zorunludur.

@@ -1,5 +1,29 @@
 # Modül 13: AD CS Yaşam Döngüsü — Yedek, Yenileme, Migration, Key Archival, KB5014754
 
+## Giriş
+
+Çalışan bir **AD CS ortamının yaşam döngüsünü** anlatır: yedekleme ve geri yükleme, CA sertifikasının yenilenmesi, sunucu taşıma, anahtar arşivleme ve Windows'un yeni güçlü eşleme kuralı.
+
+**Ne zaman bu modüle gelirsin:**
+- CA sertifikasının süresi yaklaşıyorsa,
+- CA'yı yeni sunucuya taşıyacaksan,
+- KB5014754 sonrası sertifikayla giriş sorunları yaşıyorsan.
+
+**Bu modülde sık geçen terimler:**
+
+| Terim | Ne demek |
+| :--- | :--- |
+| **`Backup-CARoleService`** | CA veritabanı ve anahtarını yedekleyen PowerShell komutu |
+| **`ReuseKeys`** | CA sertifikası yenilenirken aynı anahtar çiftinin kullanılması |
+| **Migration** | CA'nın yeni bir sunucuya taşınması |
+| **KRA / key archival** | Kullanıcı özel anahtarının CA'da saklanıp gerektiğinde kurtarılması |
+| **KB5014754** | Sertifika ile AD hesabı eşlemesini sıkılaştıran Microsoft güncellemesi |
+| **Güçlü eşleme** | Sertifikadaki SID uzantısı veya açık eşleme ile hesaba bağlama |
+
+**Önkoşul:** Modül 05 ve 06.
+
+---
+
 ## Hedef
 
 Bu modülün sonunda:
@@ -42,6 +66,7 @@ Yedek üç bileşeni kapsamalıdır:
 | `certutil -renewCert ReuseKeys` | **Mevcut** anahtar | Aynı anahtar, yeni süre/seri; zincir anahtarı değişmez |
 
 - **Issuing CA** yenilemesinde her iki yol da kullanılır; yeni anahtar uzun vadede daha sağlıklıdır (anahtar ömrü sınırlama ilkesi). Örneklerde az etkili olduğu için `ReuseKeys` seçilir.
+- **Subordinate (Issuing) CA'da sertifikayı üst CA imzalar:** `certutil -renewCert` yeni sertifikayı kendisi üretmez, bir yenileme isteği (`.req`) üretir. Bu istek offline Root'a taşınıp imzalatılır (Modül 06 Örnek 4 akışı: `certreq -submit` → `certutil -resubmit` → `certreq -retrieve`) ve `certutil -installcert` ile kurulur. Yalnızca self-signed Root yenilemesinde sertifika doğrudan üretilir. Bu yüzden Issuing CA yenilemesi, Root'un açılacağı bir bakım penceresi ve geçerli Root CRL'i ister.
 - **Root CA** yenilemesi bir **key ceremony**'dir (Modül 12): offline açılış, tanık, tutanak; yeni root sertifikası tüm güven noktalarına dağıtılmalıdır. Root CRL süresi de takvimlenir (Modül 06: 1 yıl).
 - Yenileme sonrası zorunlu yayınlar: yeni CA sertifikası AD'ye (`certutil -f -dspublish`) ve AIA/CDP noktasına; yeni CRL (`certutil -CRL`). İstemciler yeni CA sertifikasını AIA'dan indirene kadar zincir kurulumu eski sertifikayla devam eder.
 
@@ -133,9 +158,14 @@ Geri yükleme **izole kurtarma sisteminde** yapılır (üretim CA'sına değil):
 
 > **Risk:** CA sertifikası değişir; AD/AIA yayını yapılmazsa istemciler zincir kuramaz. **Geri alma:** işlem öncesi snapshot'a dönmek. Snapshot yoksa bu işlem uygulanmaz.
 
-**1) Yenile (mevcut anahtarla):**
+**1) Yenile (mevcut anahtarla) ve Root'a imzalat:**
 ```powershell
-certutil -renewCert ReuseKeys
+certutil -renewCert ReuseKeys          # SUBCA01: yenileme isteği (.req) üretir, komutun bildirdiği dosya adını not et
+# .req dosyası ROOTCA01'e taşınır; orada Modül 06 Örnek 4'teki gibi:
+#   certreq -submit <istek.req>  →  certutil -resubmit <RequestId>  →  certreq -retrieve <RequestId> <yeni.crt>
+# Yeni .crt SUBCA01'e getirilir:
+certutil -installcert C:\lab\pki\13-adcs-yasam\subca01-yeni.crt
+net stop certsvc; net start certsvc
 ```
 
 **2) Yeni CA sertifikasını bul ve AD'ye yayınla:**
@@ -202,7 +232,7 @@ certutil -RecoverKey ".\Recovery\<üretilen-ad>.rec" ".\Recovery\Case-1042.pfx"
 ```
 **Beklenen:** PFX parolası etkileşimli sorulur; kurtarılan anahtar yalnızca hedef test kullanıcısının bağlamına import edilir ve test verisi çözülür. Geçici `.rec`/`.pfx` dosyaları veri imha standardına göre silinir; denetim kaydı kalır.
 
-### Örnek 5: KB5014754 Denetimi + Vaka (boz-onar) (DC01/SUBCA01)
+### Örnek 5: KB5014754 Denetimi (DC01/SUBCA01)
 
 **1) SID uzantısı denetimi (issued bir kullanıcı sertifikasında):**
 ```powershell
@@ -218,7 +248,7 @@ Get-ADUser -Filter * -Properties altSecurityIdentities |
 ```
 **Beklenen:** Full Enforcement'ta bu eşlemeler tek başına kimlik doğrulatmaz; liste, yeniden issuance veya güçlü eşleme iş planının girdisidir.
 
-**3) Vaka (boz-onar):** Senaryo — kullanıcı sertifikası, AD hesabından **önce** issued edilmiş ve SID uzantısı yok. Belirti: Kerberos kimlik doğrulama reddi; DC System logunda `Kdcsvc` kaynağından olay (KB SSS: Event ID 39; eski sürümlerde 41) ve `Security-Kerberos\Operational` logunda ilgili kayıt. Teşhis: eşleme türü + sertifika/hesap tarih sırası. Onarım: sertifika SID uzantısıyla yeniden üretilir **veya** `X509IssuerSerialNumber` güçlü eşlemesi eklenir (Kavram §5; seri bayt sırası kuralına dikkat). **Geri alma yok:** Compatibility'ye dönüş registry anahtarı 9 Eyl 2025'ten beri desteklenmiyor — tek yol düzeltmektir.
+**3) Sorun giderme:** Kullanıcı sertifikası, AD hesabından **önce** issued edilmiş ve SID uzantısı yok. Belirti: Kerberos kimlik doğrulama reddi; DC System logunda `Kdcsvc` kaynağından olay (KB SSS: Event ID 39; eski sürümlerde 41) ve `Security-Kerberos\Operational` logunda ilgili kayıt. Teşhis: eşleme türü + sertifika/hesap tarih sırası. Onarım: sertifika SID uzantısıyla yeniden üretilir **veya** `X509IssuerSerialNumber` güçlü eşlemesi eklenir (Kavram §5; seri bayt sırası kuralına dikkat). **Geri alma yok:** Compatibility'ye dönüş registry anahtarı 9 Eyl 2025'ten beri desteklenmiyor — tek yol düzeltmektir.
 
 ---
 
@@ -228,7 +258,7 @@ Get-ADUser -Filter * -Properties altSecurityIdentities |
 2. **Örnek 2:** `backup\` içinde `.p12` + `edb` dosyaları; parola etkileşimli alındı.
 3. **Örnek 3:** Yeni CA sertifikası (ReuseKeys), `dspublish` + CRL yayını, `-ping` başarılı; geri alma = snapshot.
 4. **Örnek 4:** `kracount >= 1`, CMC talebi, `.rec` blob (Manager) → `.pfx` (KRA), test verisi çözüldü.
-5. **Örnek 5:** SID uzantısı doğrulandı; zayıf eşleme envanteri çıktı; vaka teşhisi görüldü.
+5. **Örnek 5:** SID uzantısı doğrulandı; zayıf eşleme envanteri çıktı.
 
 ---
 
